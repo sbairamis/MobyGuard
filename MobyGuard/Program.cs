@@ -13,6 +13,7 @@ using MobyGuard.Extensions;
 using MobyGuard.Global;
 using MobyGuard.HealthChecks;
 using MobyGuard.Helpers;
+using MobyGuard.Middleware;
 using MobyGuard.Pagination;
 using MobyGuard.Repos;
 using MobyGuard.Seeders;
@@ -194,6 +195,8 @@ if (string.IsNullOrWhiteSpace(registryTokenOptions.WebhookSecret))
 
 app.UseForwardedHeaders();
 
+app.UseSecurityHeaders();
+
 app.UseExceptionHandler();
 
 app.UseStatusCodePages();
@@ -234,6 +237,8 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.UseAuthentication();
+
+app.UseCsrfProtection();
 
 app.UseAuthorization();
 

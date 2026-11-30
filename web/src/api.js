@@ -21,6 +21,9 @@ const ERROR_MESSAGES = {
   _repositoryPermissionNotFound: 'Repository permission rule not found.',
   _repositoryPermissionAlreadyExists: 'A permission rule for this user and repository pattern already exists.',
   _invalidRepositoryPattern: 'Invalid pattern. Use "*", "namespace/*", or a lowercase repository name like "mobyguard/app".',
+  _invalidRepositoryName: 'Invalid repository name. Use lowercase OCI repository names without path traversal or special characters.',
+  _invalidManifestReference: 'Invalid tag or digest reference.',
+  _invalidTokenService: 'Invalid registry token service audience.',
   _noPermissionActionsSelected: 'Select at least one action (Pull, Push, or Delete).',
   _setupAlreadyCompleted: 'Initial setup has already been completed.',
   _invalidSetupToken: 'Invalid one-time setup token. Check the MobyGuard container logs for the token.',
@@ -32,7 +35,8 @@ const ERROR_MESSAGES = {
   _invalidRetentionPolicyRule: 'Specify a policy name and at least one retention rule (Keep Last N Tags >= 1 or Max Age Days >= 1).',
   _webhookSubscriptionNotFound: 'Webhook subscription not found.',
   _webhookSubscriptionAlreadyExists: 'A webhook subscription with that name already exists.',
-  _invalidWebhookSubscription: 'Provide a valid name, provider (Slack, Discord, or Teams), HTTP/HTTPS URL, and at least one event trigger.',
+  _invalidWebhookSubscription: 'Provide a valid name, provider (Slack, Discord, or Teams), public HTTPS URL, and at least one event trigger.',
+  _csrfValidationFailed: 'Security verification failed. Refresh the page and try again.',
   _internalServerError: 'An unexpected server error occurred.'
 }
 
@@ -63,7 +67,9 @@ export function saveSession(session) {
 }
 
 async function request(method, path, body) {
-  const headers = {}
+  const headers = {
+    'X-Requested-With': 'XMLHttpRequest'
+  }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
