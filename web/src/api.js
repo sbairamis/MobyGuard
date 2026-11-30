@@ -67,9 +67,7 @@ export function saveSession(session) {
 }
 
 async function request(method, path, body) {
-  const headers = {
-    'X-Requested-With': 'XMLHttpRequest'
-  }
+  const headers = {}
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }

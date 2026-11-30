@@ -37,7 +37,6 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     {
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Forwarded-For", clientAddress);
-        client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
         var response = await client.PostAsJsonAsync(
             "/api/v1/User/login",
             new LoginUserDto { Username = username, Password = password },
@@ -63,7 +62,6 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", cookiePair);
-        client.DefaultRequestHeaders.Add("X-Requested-With", "XMLHttpRequest");
         return client;
     }
 

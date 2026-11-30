@@ -4,10 +4,6 @@ namespace MobyGuard.Middleware;
 
 public static class SecurityMiddlewareExtensions
 {
-    public const string CsrfHeaderName = "X-Requested-With";
-    public const string CsrfHeaderValue = "XMLHttpRequest";
-    private const string SessionCookieName = "mobyguard_session";
-
     private const string ContentSecurityPolicy =
         "default-src 'self'; " +
         "script-src 'self'; " +
@@ -69,32 +65,8 @@ public static class SecurityMiddlewareExtensions
                 return;
             }
 
-            // Always block cross-site/sibling-subdomain Fetch Metadata or mismatched Origin on mutating requests.
+            // Always block cross-site/sibling-subdomain Fetch Metadata, mismatched Origin, or mismatched Referer on mutating requests.
             if (!IsSameOriginBrowserRequest(context.Request))
-            {
-                await RejectCsrfAsync(context);
-                return;
-            }
-
-            // Bootstrap/credential endpoints do not rely on cookie auth, even if a stale cookie is present.
-            if (path.Equals("/api/v1/User/login", StringComparison.OrdinalIgnoreCase)
-                || path.Equals("/api/v1/User/setup", StringComparison.OrdinalIgnoreCase)
-                || path.Equals("/api/v1/User/verify-setup-token", StringComparison.OrdinalIgnoreCase))
-            {
-                await next();
-                return;
-            }
-
-            var hasSessionContext = context.User.Identity?.IsAuthenticated == true
-                                    || context.Request.Cookies.ContainsKey(SessionCookieName);
-
-            if (!hasSessionContext)
-            {
-                await next();
-                return;
-            }
-
-            if (!HasValidCsrfHeader(context.Request))
             {
                 await RejectCsrfAsync(context);
                 return;
@@ -117,6 +89,8 @@ public static class SecurityMiddlewareExtensions
 
     private static bool IsSameOriginBrowserRequest(HttpRequest request)
     {
+        var expectedOrigin = $"{request.Scheme}://{request.Host}";
+
         // 1. Reject cross-site and sibling-subdomain ("same-site") browser requests via Fetch Metadata.
         if (request.Headers.TryGetValue("Sec-Fetch-Site", out var secFetchSiteValues))
         {
@@ -129,14 +103,34 @@ public static class SecurityMiddlewareExtensions
             }
         }
 
-        // 2. If Origin is supplied, it must exactly match the request scheme + host.
+        // 2. If Origin is supplied, it must exactly match the request scheme + host (rejecting "null" and cross-origin).
         if (request.Headers.TryGetValue("Origin", out var originValues))
         {
             var origin = originValues.ToString().Trim();
             if (!string.IsNullOrEmpty(origin))
             {
-                var expectedOrigin = $"{request.Scheme}://{request.Host}";
                 if (!string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // 3. Fallback to Referer when Origin is absent on older browsers.
+        if (request.Headers.TryGetValue("Referer", out var refererValues))
+        {
+            var referer = refererValues.ToString().Trim();
+            if (!string.IsNullOrEmpty(referer))
+            {
+                if (!Uri.TryCreate(referer, UriKind.Absolute, out var refererUri))
+                {
+                    return false;
+                }
+
+                var refererOrigin = $"{refererUri.Scheme}://{refererUri.Authority}";
+                if (!string.Equals(refererOrigin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
                 }
@@ -144,12 +138,5 @@ public static class SecurityMiddlewareExtensions
         }
 
         return true;
-    }
-
-    private static bool HasValidCsrfHeader(HttpRequest request)
-    {
-        // Require custom non-simple header so plain HTML forms and cross-origin simple requests cannot trigger mutations.
-        return request.Headers.TryGetValue(CsrfHeaderName, out var requestedWith)
-               && string.Equals(requestedWith.ToString().Trim(), CsrfHeaderValue, StringComparison.OrdinalIgnoreCase);
     }
 }
