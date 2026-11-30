@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -844,5 +846,89 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Created);
         Assert.Equal(3, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+    }
+
+    private sealed class FakeRemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                context.Connection.RemoteIpAddress = remoteIp;
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_IgnoresSpoofedXForwardedFor_WhenTrustedProxiesIsDefault()
+    {
+        using var strictFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HostingOptions:TrustedProxies", "");
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IStartupFilter>(new FakeRemoteIpStartupFilter(IPAddress.Parse("203.0.113.50")));
+            });
+        });
+
+        var client = strictFactory.CreateClient();
+
+        // Rotating spoofed X-Forwarded-For headers from an untrusted remote IP must NOT bypass login lockout.
+        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
+            {
+                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = "wrong-password" })
+            };
+            req.Headers.Add("X-Forwarded-For", $"198.51.100.{i + 1}");
+
+            var res = await client.SendAsync(req, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        }
+
+        using var lockedReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
+        {
+            Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = "user" })
+        };
+        lockedReq.Headers.Add("X-Forwarded-For", "198.51.100.99");
+
+        var lockedRes = await client.SendAsync(lockedReq, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.TooManyRequests, lockedRes.StatusCode);
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_AcceptsValidTrustedProxyIpAndCidr_AndRejectsInvalidEntries()
+    {
+        using var validFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HostingOptions:TrustedProxies", "10.0.0.5, 172.20.0.0/16");
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IStartupFilter>(new FakeRemoteIpStartupFilter(IPAddress.Parse("172.20.0.10")));
+            });
+        });
+
+        var client = validFactory.CreateClient();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
+        {
+            Content = JsonContent.Create(new LoginUserDto { Username = "Admin", Password = "admin" })
+        };
+        req.Headers.Add("X-Forwarded-For", "198.51.100.42");
+        var res = await client.SendAsync(req, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        using var invalidFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HostingOptions:TrustedProxies", "not-an-ip");
+        });
+        Assert.Throws<InvalidOperationException>(() => invalidFactory.CreateClient());
+
+        using var invalidCidrFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("HostingOptions:TrustedProxies", "172.20.0.0/99");
+        });
+        Assert.Throws<InvalidOperationException>(() => invalidCidrFactory.CreateClient());
     }
 }

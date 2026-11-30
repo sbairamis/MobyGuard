@@ -171,6 +171,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_dbPath}");
         builder.UseSetting("RegistryTokenOptions:CertificatePath", _certPath);
         builder.UseSetting("RegistryTokenOptions:PrivateKeyPath", _keyPath);
+        builder.UseSetting("HostingOptions:TrustedProxies", "*");
 
         builder.ConfigureTestServices(services =>
         {

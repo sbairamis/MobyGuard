@@ -238,7 +238,7 @@ notifications:
 ```
 
 ### 2. Configure `compose.yml`
-Save the following configuration as `compose.yml` *(when running behind a reverse proxy on the same host, bind `127.0.0.1:${API_PORT:-5090}:5090` so external callers cannot bypass proxy headers)*:
+Save the following configuration as `compose.yml` *(binds `127.0.0.1` by default so external callers cannot bypass reverse proxy headers; set `TRUSTED_PROXIES` to your reverse proxy IP/CIDR if the proxy connects over a Docker bridge network)*:
 
 ```yaml
 services:
@@ -247,7 +247,7 @@ services:
     restart: unless-stopped
     container_name: mobyguard
     ports:
-      - "${API_PORT:-5090}:5090"
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-5090}:5090"
     volumes:
       - ${CERTS_DIR:-./certs}:/app/certs:ro
       - sqlite-data:/app/data
@@ -255,6 +255,7 @@ services:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
+      HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]

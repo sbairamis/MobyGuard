@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -31,8 +32,40 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
                              | ForwardedHeaders.XForwardedProto;
     options.ForwardLimit = 1;
 
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
+    var trustedProxiesRaw = builder.Configuration[$"{nameof(HostingOptions)}:{nameof(HostingOptions.TrustedProxies)}"];
+    if (string.IsNullOrWhiteSpace(trustedProxiesRaw))
+    {
+        return;
+    }
+
+    var entries = trustedProxiesRaw.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    foreach (var entry in entries)
+    {
+        if (entry == "*")
+        {
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Clear();
+            return;
+        }
+
+        if (entry.Contains('/'))
+        {
+            if (!System.Net.IPNetwork.TryParse(entry, out var network))
+            {
+                throw new InvalidOperationException($"Invalid CIDR entry '{entry}' in HostingOptions:TrustedProxies.");
+            }
+
+            options.KnownIPNetworks.Add(network);
+        }
+        else if (IPAddress.TryParse(entry, out var ip))
+        {
+            options.KnownProxies.Add(ip);
+        }
+        else
+        {
+            throw new InvalidOperationException($"Invalid IP address '{entry}' in HostingOptions:TrustedProxies.");
+        }
+    }
 });
 
 builder.Services.AddControllers();
