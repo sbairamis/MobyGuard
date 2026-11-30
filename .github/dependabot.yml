@@ -11,6 +11,9 @@ updates:
           - "Microsoft.EntityFrameworkCore*"
           - "Microsoft.AspNetCore*"
           - "Microsoft.OpenApi*"
+      asp-versioning:
+        patterns:
+          - "Asp.Versioning*"
       test-dependencies:
         patterns:
           - "xunit*"
