@@ -13,7 +13,7 @@ services:
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
       HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
-      AllowedHosts: ${ALLOWED_HOSTS:-localhost}
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
       interval: 10s

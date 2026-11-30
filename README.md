@@ -257,10 +257,10 @@ services:
       - sqlite-data:/app/data
     environment:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
-      RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL}
+      RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
       HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
-      AllowedHosts: ${ALLOWED_HOSTS:-localhost}
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
       interval: 10s
@@ -284,10 +284,12 @@ Create a `.env` file in the same directory (or copy from [`.env.example`](.env.e
 
 ```bash
 cat << 'EOF' > .env
-# Application Image Tag, Host Port & Allowed Hosts
+# Application Image Tag, Host Bind/Port & Allowed Hosts
 API_VERSION=latest
+API_BIND_IP=127.0.0.1
 API_PORT=5090
-ALLOWED_HOSTS=localhost
+ALLOWED_HOSTS=localhost;mobyguard
+TRUSTED_PROXIES=
 CERTS_DIR=./certs
 
 # Database Connection String (SQLite)
@@ -301,7 +303,7 @@ REGISTRY_WEBHOOK_SECRET=
 EOF
 ```
 
-* **`ALLOWED_HOSTS`**: Semicolon-delimited hostnames allowed by ASP.NET Core (defaults to `localhost`; set to your domain such as `registry.example.com;localhost` in production).
+* **`ALLOWED_HOSTS`**: Semicolon-delimited hostnames allowed by ASP.NET Core (defaults to `localhost;mobyguard`; set to your domain such as `registry.example.com;mobyguard;localhost` in production so the Docker healthcheck and internal Registry webhook calls pass).
 * **`SQLITE_CONN_STRING`**: Connection string used by MobyGuard for its embedded SQLite database (stored in the `sqlite-data` volume at `/app/data/mobyguard.db`).
 * **`REGISTRY_URL`**: URL of your Docker Registry or CNCF Distribution instance.
 * **`REGISTRY_WEBHOOK_SECRET`**: Shared secret required by `POST /api/v1/Registry/events` (`X-Registry-Webhook-Secret` header or `Authorization: Bearer`). When empty, the events endpoint is disabled and always returns `401 Unauthorized`. Generate one with `openssl rand -hex 32`.
@@ -331,9 +333,10 @@ For standalone or custom deployments, MobyGuard's [`appsettings.example.json`](M
   "HostingOptions": {
     "Scheme": "http",
     "Ip": "0.0.0.0",
-    "Port": 5090
+    "Port": 5090,
+    "TrustedProxies": ""
   },
-  "AllowedHosts": "*"
+  "AllowedHosts": "localhost;mobyguard"
 }
 ```
 
