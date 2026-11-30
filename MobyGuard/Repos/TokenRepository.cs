@@ -174,7 +174,8 @@ public class TokenRepository(
             return hasGlobalPull ? requestedActions.Distinct(StringComparer.OrdinalIgnoreCase).ToList() : [];
         }
 
-        if (!string.Equals(resourceType, "repository", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(resourceType, "repository", StringComparison.OrdinalIgnoreCase)
+            || !RepositoryPermissionRepository.IsValidRepositoryName(resourceName))
         {
             return [];
         }

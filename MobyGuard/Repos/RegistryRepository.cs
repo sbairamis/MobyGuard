@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -18,7 +19,7 @@ using MobyGuard.Services;
 
 namespace MobyGuard.Repos;
 
-public class RegistryRepository(
+public partial class RegistryRepository(
     DatabaseContext context,
     RegistryTokenSigner tokenSigner,
     IHttpClientFactory httpClientFactory,
@@ -28,6 +29,18 @@ public class RegistryRepository(
     AuditService audit,
     ILogger<RegistryRepository> logger)
 {
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$", RegexOptions.Compiled)]
+    private static partial Regex OciTagRegex();
+
+    [GeneratedRegex(@"^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[0-9a-fA-F]{32,128}$", RegexOptions.Compiled)]
+    private static partial Regex OciDigestRegex();
+
+    internal static bool IsValidDigest(string? digest)
+        => !string.IsNullOrWhiteSpace(digest) && OciDigestRegex().IsMatch(digest);
+
+    internal static bool IsValidReference(string? reference)
+        => !string.IsNullOrWhiteSpace(reference)
+           && (OciTagRegex().IsMatch(reference) || OciDigestRegex().IsMatch(reference));
     internal const string InternalRegistryActor = "mobyguard-ui";
     private const string CatalogCacheKey = "registry:catalog:repositories";
     private static readonly TimeSpan CatalogCacheDuration = TimeSpan.FromSeconds(15);
@@ -198,6 +211,11 @@ public class RegistryRepository(
         try
         {
             var repoName = repository.Trim().Trim('/');
+            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            {
+                return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
+            }
+
             var (user, permissions, isAdmin) = await LoadCallerPermissions(callerId);
             if (user is null)
             {
@@ -318,6 +336,17 @@ public class RegistryRepository(
         {
             var repoName = repository.Trim().Trim('/');
             var refTrimmed = reference.Trim();
+
+            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            {
+                return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
+            }
+
+            if (!IsValidReference(refTrimmed)
+                || (!string.IsNullOrWhiteSpace(platformDigest) && !IsValidDigest(platformDigest.Trim())))
+            {
+                return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
+            }
 
             var (user, permissions, isAdmin) = await LoadCallerPermissions(callerId);
             if (user is null)
@@ -499,6 +528,16 @@ public class RegistryRepository(
         {
             var repoName = repository.Trim().Trim('/');
             var refTrimmed = reference.Trim();
+
+            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            {
+                return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
+            }
+
+            if (!IsValidReference(refTrimmed))
+            {
+                return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
+            }
 
             var (user, permissions, isAdmin) = await LoadCallerPermissions(callerId);
             if (user is null)

@@ -20,6 +20,10 @@ public partial class RepositoryPermissionRepository(
     [GeneratedRegex(@"^(\*|[a-z0-9]+([._-][a-z0-9]+)*(\/[a-z0-9]+([._-][a-z0-9]+)*)*(\/\*)?)$", RegexOptions.Compiled)]
     private static partial Regex RepositoryPatternRegex();
 
+    // OCI Distribution Spec repository name: lowercase alphanumeric segments separated by "/", max 255 chars.
+    [GeneratedRegex(@"^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*$", RegexOptions.Compiled)]
+    private static partial Regex RepositoryNameRegex();
+
     public async Task<Result<PagedResponse<List<RepositoryPermissionDto>>>> GetAllPaged(
         RepositoryPermissionQueryFilterDto filter)
     {
@@ -289,8 +293,18 @@ public partial class RepositoryPermissionRepository(
     public static bool IsValidPattern(string pattern)
         => !string.IsNullOrWhiteSpace(pattern) && RepositoryPatternRegex().IsMatch(pattern);
 
+    public static bool IsValidRepositoryName(string? repositoryName)
+        => !string.IsNullOrWhiteSpace(repositoryName)
+           && repositoryName.Length <= 255
+           && RepositoryNameRegex().IsMatch(repositoryName);
+
     public static bool PatternMatchesRepository(string pattern, string repositoryName)
     {
+        if (!IsValidPattern(pattern) || (!IsValidRepositoryName(repositoryName) && !IsValidPattern(repositoryName)))
+        {
+            return false;
+        }
+
         if (pattern == "*")
         {
             return true;

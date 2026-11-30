@@ -599,4 +599,70 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
             && l.Repository == "team-a/demo-app:v2.0.0"
             && l.ClientIp == "198.51.100.77");
     }
+
+    [Fact]
+    public async Task RegistryEndpoints_RejectPathTraversalAndInvalidReferences_WithoutCallingUpstream()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        await GrantUserPullOnlyOnTeamAAsync(adminClient);
+
+        var userClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.User);
+        _factory.RegistryHandler.Reset();
+
+        var traversalRepos = new[]
+        {
+            "team-a/../../metrics#",
+            "team-a/../team-b/secret-app",
+            "team-a/demo-app?foo=bar",
+            "team-a/demo-app#frag",
+            "team-a/*",
+            "Team-A/UpperCase"
+        };
+
+        foreach (var badRepo in traversalRepos)
+        {
+            var encodedRepo = Uri.EscapeDataString(badRepo);
+
+            var tagsRes = await userClient.GetAsync(
+                $"/api/v1/Registry/tags?repositoryName={encodedRepo}",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, tagsRes.StatusCode);
+
+            var manifestRes = await userClient.GetAsync(
+                $"/api/v1/Registry/manifest?repositoryName={encodedRepo}&reference=v1.0.0",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, manifestRes.StatusCode);
+
+            var deleteRes = await adminClient.DeleteAsync(
+                $"/api/v1/Registry/manifest?repositoryName={encodedRepo}&reference=v1.0.0",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, deleteRes.StatusCode);
+        }
+
+        // Invalid references and platform digests must also be rejected before calling upstream.
+        foreach (var badRef in new[] { "../other", "..", "v1?x=1", "v1#frag", "sha256:short" })
+        {
+            var encodedRef = Uri.EscapeDataString(badRef);
+
+            var manifestRes = await adminClient.GetAsync(
+                $"/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference={encodedRef}",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, manifestRes.StatusCode);
+
+            var deleteRes = await adminClient.DeleteAsync(
+                $"/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference={encodedRef}",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, deleteRes.StatusCode);
+        }
+
+        var badPlatformRes = await adminClient.GetAsync(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=multi-arch&platformDigest=" + Uri.EscapeDataString("../evil"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, badPlatformRes.StatusCode);
+
+        // Verify zero upstream requests were ever dispatched.
+        Assert.Equal(0, _factory.RegistryHandler.TagsRequestCount);
+        Assert.Equal(0, _factory.RegistryHandler.CatalogRequestCount);
+        Assert.Empty(_factory.RegistryHandler.CapturedTokenSubjects);
+    }
 }
