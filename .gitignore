@@ -365,6 +365,9 @@ FodyWeavers.xsd
 
 #custom
 .idea/
+.env
+.env.*
+!.env.example
 appsettings.json
 **/certs/*.key
 **/certs/*.crt

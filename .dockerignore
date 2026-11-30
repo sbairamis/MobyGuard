@@ -28,6 +28,7 @@ yarn-error.log*
 
 # Environment secrets and credentials
 **/appsettings.json
+**/appsettings.Testing.json
 **/.env
 **/.env.*
 !**/.env.example

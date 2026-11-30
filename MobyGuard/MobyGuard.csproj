@@ -29,6 +29,7 @@
   <ItemGroup>
     <Content Update="appsettings.Testing.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </Content>
     <Content Include="certs\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Resources\PwnedPasswordsTop100k.txt" CopyToOutputDirectory="PreserveNewest" />
