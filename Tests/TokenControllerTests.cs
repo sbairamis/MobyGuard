@@ -12,6 +12,7 @@ using MobyGuard.Classes;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
 using MobyGuard.Database.Dtos.TokenDtos;
+using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Enumerators;
 using MobyGuard.Global;
 
@@ -287,5 +288,80 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal("P-256", jwks.Keys[0].Crv);
         Assert.Equal("ES256", jwks.Keys[0].Alg);
         Assert.False(string.IsNullOrWhiteSpace(jwks.Keys[0].Kid));
+    }
+
+    [Fact]
+    public async Task GetToken_WildcardUserAndMultiRepoPolicy_GrantsScopedPullToMatchingDevicesOnly()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Create ONE policy for all rpi-* devices covering 2 distinct repositories
+        var policyRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                UsernamePattern = "rpi-*",
+                RepositoryPatterns = ["fleet/api", "infra/nginx"],
+                CanPull = true,
+                CanPush = false,
+                CanDelete = false
+            },
+            TestContext.Current.CancellationToken);
+        policyRes.EnsureSuccessStatusCode();
+
+        // Provision 2 matching Pi service accounts and 1 non-matching service account
+        foreach (var deviceName in new[] { "rpi-001", "rpi-002", "other-001" })
+        {
+            var userRes = await adminClient.PostAsJsonAsync(
+                "/api/v1/User",
+                new AddUserDto
+                {
+                    Username = deviceName,
+                    Password = "Device!Pass2026#",
+                    UserTypeId = (int)PrimaryKeys.UserTypes.Service
+                },
+                TestContext.Current.CancellationToken);
+            userRes.EnsureSuccessStatusCode();
+        }
+
+        const string scopeQuery =
+            "/api/v1/Token?service=registry" +
+            "&scope=repository:fleet/api:pull,push" +
+            "&scope=repository:infra/nginx:pull" +
+            "&scope=repository:fleet/secret:pull";
+
+        foreach (var piDevice in new[] { "rpi-001", "rpi-002" })
+        {
+            using var piClient = CreateBasicAuthClient(piDevice, "Device!Pass2026#");
+            var res = await piClient.GetAsync(scopeQuery, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+            var tokenDto = await res.Content.ReadFromJsonAsync<RegistryTokenResponseDto>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.NotNull(tokenDto);
+
+            var (_, payloadDoc, _, _) = ParseJwtParts(tokenDto.Token);
+            using (payloadDoc)
+            {
+                var access = payloadDoc.RootElement.GetProperty("access");
+                Assert.Equal(3, access.GetArrayLength());
+                Assert.Equal(["pull"], access[0].GetProperty("actions").EnumerateArray().Select(a => a.GetString()).ToList());
+                Assert.Equal(["pull"], access[1].GetProperty("actions").EnumerateArray().Select(a => a.GetString()).ToList());
+                Assert.Empty(access[2].GetProperty("actions").EnumerateArray());
+            }
+        }
+
+        // Non-matching device gets zero access on all repos
+        using var otherClient = CreateBasicAuthClient("other-001", "Device!Pass2026#");
+        var otherRes = await otherClient.GetAsync(scopeQuery, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, otherRes.StatusCode);
+        var otherDto = await otherRes.Content.ReadFromJsonAsync<RegistryTokenResponseDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(otherDto);
+
+        var (_, otherPayloadDoc, _, _) = ParseJwtParts(otherDto.Token);
+        using (otherPayloadDoc)
+        {
+            var access = otherPayloadDoc.RootElement.GetProperty("access");
+            Assert.All(access.EnumerateArray(), entry => Assert.Empty(entry.GetProperty("actions").EnumerateArray()));
+        }
     }
 }
