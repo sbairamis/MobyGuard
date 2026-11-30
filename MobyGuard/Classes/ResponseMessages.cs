@@ -47,6 +47,8 @@ public class ResponseMessages
 
     public const string InvalidRepositoryPattern = "_invalidRepositoryPattern";
 
+    public const string InvalidUsernamePattern = "_invalidUsernamePattern";
+
     public const string NoPermissionActionsSelected = "_noPermissionActionsSelected";
 
 

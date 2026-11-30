@@ -106,13 +106,22 @@ namespace MobyGuard.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("UserId")
+                    b.Property<int?>("UserId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("UsernamePattern")
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
 
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "RepositoryPattern")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"UserId\" IS NOT NULL");
+
+                    b.HasIndex("UsernamePattern", "RepositoryPattern")
+                        .IsUnique()
+                        .HasFilter("\"UsernamePattern\" IS NOT NULL");
 
                     b.ToTable("RepositoryPermissions");
                 });
@@ -296,8 +305,7 @@ namespace MobyGuard.Migrations
                     b.HasOne("MobyGuard.Database.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("User");
                 });

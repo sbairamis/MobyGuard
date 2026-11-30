@@ -1,11 +1,10 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace MobyGuard.Database.Dtos.RepositoryPermissionDtos;
 
 public class UpdateRepositoryPermissionDto
 {
-    [Required]
-    public string RepositoryPattern { get; set; } = string.Empty;
+    public string? RepositoryPattern { get; set; }
+
+    public List<string>? RepositoryPatterns { get; set; }
 
     public bool CanPull { get; set; }
 
