@@ -1,13 +1,14 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace MobyGuard.Database.Dtos.RepositoryPermissionDtos;
 
 public class AddRepositoryPermissionDto
 {
-    public int UserId { get; set; }
+    public int? UserId { get; set; }
 
-    [Required]
-    public string RepositoryPattern { get; set; } = string.Empty;
+    public string? UsernamePattern { get; set; }
+
+    public string? RepositoryPattern { get; set; }
+
+    public List<string>? RepositoryPatterns { get; set; }
 
     public bool CanPull { get; set; }
 

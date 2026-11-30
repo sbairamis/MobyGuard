@@ -25,13 +25,27 @@ public class DatabaseContext(DbContextOptions<DatabaseContext> options) : DbCont
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<RepositoryPermission>()
-            .Property(permission => permission.RepositoryPattern)
-            .UseCollation("NOCASE");
+        modelBuilder.Entity<RepositoryPermission>(entity =>
+        {
+            entity.Property(permission => permission.RepositoryPattern)
+                .UseCollation("NOCASE");
 
-        modelBuilder.Entity<RepositoryPermission>()
-            .HasIndex(permission => new { permission.UserId, permission.RepositoryPattern })
-            .IsUnique();
+            entity.Property(permission => permission.UsernamePattern)
+                .UseCollation("NOCASE");
+
+            entity.HasOne(permission => permission.User)
+                .WithMany()
+                .HasForeignKey(permission => permission.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(permission => new { permission.UserId, permission.RepositoryPattern })
+                .IsUnique()
+                .HasFilter("\"UserId\" IS NOT NULL");
+
+            entity.HasIndex(permission => new { permission.UsernamePattern, permission.RepositoryPattern })
+                .IsUnique()
+                .HasFilter("\"UsernamePattern\" IS NOT NULL");
+        });
 
         modelBuilder.Entity<AuditLog>(entity =>
         {

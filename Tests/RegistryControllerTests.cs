@@ -671,4 +671,40 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         Assert.Equal(0, _factory.RegistryHandler.CatalogRequestCount);
         Assert.Empty(_factory.RegistryHandler.CapturedTokenSubjects);
     }
+
+    [Fact]
+    public async Task RegistryCatalogAndTags_HonorWildcardUserAndMultiRepoPolicy()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Single wildcard-user policy ("use*" matches seeded "User") spanning both repositories
+        var policyRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                UsernamePattern = "use*",
+                RepositoryPatterns = ["team-a/demo-app", "team-b/secret-app"],
+                CanPull = true,
+                CanPush = false,
+                CanDelete = false
+            },
+            TestContext.Current.CancellationToken);
+        policyRes.EnsureSuccessStatusCode();
+
+        var userClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.User);
+
+        var repos = await userClient.GetFromJsonAsync<List<RegistryRepositoryDto>>(
+            "/api/v1/Registry/repositories",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(repos);
+        Assert.Equal(2, repos.Count);
+
+        var myPerms = await userClient.GetFromJsonAsync<List<RepositoryPermissionDto>>(
+            "/api/v1/RepositoryPermission/me",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(myPerms);
+        Assert.Single(myPerms);
+        Assert.True(myPerms[0].IsWildcardUser);
+        Assert.Equal(["team-a/demo-app", "team-b/secret-app"], myPerms[0].RepositoryPatterns);
+    }
 }

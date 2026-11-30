@@ -78,10 +78,7 @@ public class TokenRepository(
 
             var userPermissions = isAdmin
                 ? []
-                : await context.RepositoryPermissions
-                    .AsNoTracking()
-                    .Where(p => p.UserId == user.Id)
-                    .ToListAsync();
+                : await RepositoryPermissionRepository.GetEffectivePermissionsForUserAsync(context, user.Id, user.Username);
 
             var accessEntries = EvaluateScopes(scopes, isAdmin, userPermissions);
 
@@ -176,7 +173,8 @@ public class TokenRepository(
             && string.Equals(resourceName, "catalog", StringComparison.OrdinalIgnoreCase))
         {
             // Non-admin users only get catalog access if they have a global "*" pull permission.
-            var hasGlobalPull = userPermissions.Any(p => p.RepositoryPattern == "*" && p.CanPull);
+            var hasGlobalPull = userPermissions.Any(p =>
+                p.CanPull && RepositoryPermissionRepository.SplitPatterns(p.RepositoryPattern).Contains("*"));
             return hasGlobalPull ? requestedActions.Distinct(StringComparer.OrdinalIgnoreCase).ToList() : [];
         }
 

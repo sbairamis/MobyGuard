@@ -53,6 +53,8 @@ public class ResponseMessages
 
     public const string InvalidTokenService = "_invalidTokenService";
 
+    public const string InvalidUsernamePattern = "_invalidUsernamePattern";
+
     public const string NoPermissionActionsSelected = "_noPermissionActionsSelected";
 
 

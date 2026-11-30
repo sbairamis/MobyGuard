@@ -985,10 +985,7 @@ public partial class RegistryRepository(
         var isAdmin = string.Equals(user.UserType?.Type, Roles.Admin, StringComparison.OrdinalIgnoreCase);
         var permissions = isAdmin
             ? []
-            : await context.RepositoryPermissions
-                .AsNoTracking()
-                .Where(p => p.UserId == callerId)
-                .ToListAsync();
+            : await RepositoryPermissionRepository.GetEffectivePermissionsForUserAsync(context, user.Id, user.Username);
 
         return (user, permissions, isAdmin);
     }

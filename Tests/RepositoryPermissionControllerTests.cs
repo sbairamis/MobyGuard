@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc;
 using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
+using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
@@ -244,5 +245,146 @@ public class RepositoryPermissionControllerTests : IClassFixture<CustomWebApplic
 
         var otherUserPermsResponse = await userClient.GetAsync($"/api/v1/RepositoryPermission/user/{(int)PrimaryKeys.UserTypes.Service}", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Forbidden, otherUserPermsResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task WildcardUserPolicy_CrudValidationFiltering_AndEffectiveUserLookup()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // 1. Reject invalid username patterns, both targets, or neither target
+        foreach (var badPattern in new[] { "*", "rpi-01", "*rpi", "-bad*", "bad space*" })
+        {
+            var badRes = await adminClient.PostAsJsonAsync(
+                "/api/v1/RepositoryPermission",
+                new AddRepositoryPermissionDto
+                {
+                    UsernamePattern = badPattern,
+                    RepositoryPatterns = ["fleet/api"],
+                    CanPull = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+            var problem = await badRes.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(ResponseMessages.InvalidUsernamePattern, problem!.Detail);
+        }
+
+        var bothTargetsRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                UserId = (int)PrimaryKeys.UserTypes.User,
+                UsernamePattern = "rpi-*",
+                RepositoryPatterns = ["fleet/api"],
+                CanPull = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, bothTargetsRes.StatusCode);
+
+        var neitherTargetRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                RepositoryPatterns = ["fleet/api"],
+                CanPull = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, neitherTargetRes.StatusCode);
+
+        // 2. Create ONE wildcard-user policy with multiple repositories (deduplicated & canonically sorted)
+        var createRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                UsernamePattern = "RPI-*",
+                RepositoryPatterns = ["fleet/worker", "fleet/api", "fleet/nginx", "FLEET/API"],
+                CanPull = true,
+                CanPush = false,
+                CanDelete = false
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var created = await createRes.Content.ReadFromJsonAsync<RepositoryPermissionDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(created);
+        Assert.Null(created.UserId);
+        Assert.True(created.IsWildcardUser);
+        Assert.Equal("rpi-*", created.UsernamePattern);
+        Assert.Equal("rpi-*", created.Username);
+        Assert.Equal("fleet/api,fleet/nginx,fleet/worker", created.RepositoryPattern);
+        Assert.Equal(["fleet/api", "fleet/nginx", "fleet/worker"], created.RepositoryPatterns);
+
+        // 3. Duplicate policy detection works regardless of input ordering or comma-delimited string format
+        var dupRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RepositoryPermission",
+            new AddRepositoryPermissionDto
+            {
+                UsernamePattern = "rpi-*",
+                RepositoryPattern = "fleet/nginx, fleet/worker, fleet/api",
+                CanPull = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Conflict, dupRes.StatusCode);
+
+        // 4. Filter by Username finds wildcard policies
+        var filtered = await adminClient.GetFromJsonAsync<PagedResponse<List<RepositoryPermissionDto>>>(
+            "/api/v1/RepositoryPermission?Username=rpi-&PageNumber=1&PageSize=10",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(filtered);
+        Assert.Single(filtered.Data);
+        Assert.Equal("rpi-*", filtered.Data[0].UsernamePattern);
+
+        // 5. Provision a matching device service account and verify effective permissions include the wildcard policy
+        var rpiCreateRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto
+            {
+                Username = "rpi-client01",
+                Password = "Strong!Device2026#",
+                UserTypeId = (int)PrimaryKeys.UserTypes.Service
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, rpiCreateRes.StatusCode);
+        var rpiUser = await rpiCreateRes.Content.ReadFromJsonAsync<UserDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(rpiUser);
+
+        var rpiPerms = await adminClient.GetFromJsonAsync<List<RepositoryPermissionDto>>(
+            $"/api/v1/RepositoryPermission/user/{rpiUser.Id}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(rpiPerms);
+        Assert.Single(rpiPerms);
+        Assert.Equal("rpi-*", rpiPerms[0].UsernamePattern);
+
+        // Non-matching user does not inherit rpi-*
+        var standardUserPerms = await adminClient.GetFromJsonAsync<List<RepositoryPermissionDto>>(
+            $"/api/v1/RepositoryPermission/user/{(int)PrimaryKeys.UserTypes.User}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(standardUserPerms);
+        Assert.Empty(standardUserPerms);
+
+        // 6. Update wildcard policy to add a 4th repo and verify audit + delete
+        var updateRes = await adminClient.PutAsJsonAsync(
+            $"/api/v1/RepositoryPermission/{created.Id}",
+            new UpdateRepositoryPermissionDto
+            {
+                RepositoryPatterns = ["fleet/api", "fleet/nginx", "fleet/worker", "infra/wireguard"],
+                CanPull = true,
+                CanPush = false,
+                CanDelete = false
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, updateRes.StatusCode);
+
+        var updated = await adminClient.GetFromJsonAsync<RepositoryPermissionDto>(
+            $"/api/v1/RepositoryPermission/{created.Id}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(updated);
+        Assert.Equal(["fleet/api", "fleet/nginx", "fleet/worker", "infra/wireguard"], updated.RepositoryPatterns);
+
+        var deleteRes = await adminClient.DeleteAsync(
+            $"/api/v1/RepositoryPermission/{created.Id}",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, deleteRes.StatusCode);
     }
 }
