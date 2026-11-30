@@ -124,7 +124,9 @@ public class RegistryController(RegistryRepository repository) : CustomBaseContr
     }
 
     [HttpGet("garbage-collection")]
+    [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType(typeof(RegistryGarbageCollectionStatusDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<RegistryGarbageCollectionStatusDto>> GetGarbageCollectionStatus()
     {

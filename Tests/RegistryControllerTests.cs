@@ -466,7 +466,13 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
         var userClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.User);
 
-        var statusBefore = await userClient.GetFromJsonAsync<RegistryGarbageCollectionStatusDto>(
+        // Standard users cannot read GC telemetry or host CLI commands
+        var forbiddenGet = await userClient.GetAsync(
+            "/api/v1/Registry/garbage-collection",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenGet.StatusCode);
+
+        var statusBefore = await adminClient.GetFromJsonAsync<RegistryGarbageCollectionStatusDto>(
             "/api/v1/Registry/garbage-collection",
             TestContext.Current.CancellationToken);
         Assert.NotNull(statusBefore);
@@ -481,7 +487,7 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
             TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NoContent, deleteRes.StatusCode);
 
-        var statusAfterDelete = await userClient.GetFromJsonAsync<RegistryGarbageCollectionStatusDto>(
+        var statusAfterDelete = await adminClient.GetFromJsonAsync<RegistryGarbageCollectionStatusDto>(
             "/api/v1/Registry/garbage-collection",
             TestContext.Current.CancellationToken);
         Assert.NotNull(statusAfterDelete);

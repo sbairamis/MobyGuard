@@ -28,12 +28,20 @@ public partial class UserRepository(
 {
     private const int RootAdminUserId = 1;
     private static readonly SemaphoreSlim UserMutationLock = new(1, 1);
+    private static readonly HashSet<string> ReservedUsernames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        RegistryRepository.InternalRegistryActor,
+        "system",
+        "anonymous"
+    };
 
     [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$", RegexOptions.Compiled)]
     private static partial Regex UsernameRegex();
 
     public static bool IsValidUsername(string? username)
-        => !string.IsNullOrWhiteSpace(username) && UsernameRegex().IsMatch(username);
+        => !string.IsNullOrWhiteSpace(username)
+           && UsernameRegex().IsMatch(username)
+           && !ReservedUsernames.Contains(username);
 
     private async Task<bool> IsUsernameTakenAsync(string normalizedUsername, int? excludeUserId = null)
     {
@@ -237,8 +245,6 @@ public partial class UserRepository(
 
             sessionService.ClearUserLoginRetries(user.Id, clientAddress);
 
-            await IssueAuthCookie(user.Id, user.Username, user.UserType!.Type);
-
             user.LastLogin = DateTime.UtcNow;
 
             audit.Record(
@@ -247,6 +253,8 @@ public partial class UserRepository(
                 clientAddress: clientAddress);
 
             await context.SaveChangesAsync();
+
+            await IssueAuthCookie(user.Id, user.Username, user.UserType!.Type);
 
             var loginResponseDto = new LoginResponseDto
             {

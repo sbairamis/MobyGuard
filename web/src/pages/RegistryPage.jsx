@@ -21,6 +21,7 @@ export default function RegistryPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
 
   async function fetchGcStatus() {
+    if (!isAdmin) return
     try {
       const status = await api.get('/api/v1/Registry/garbage-collection')
       setGcStatus(status)
@@ -154,7 +155,7 @@ export default function RegistryPage({ user, notify }) {
         </div>
       )}
 
-      {gcStatus?.pendingDeletedManifestsCount > 0 && (
+      {isAdmin && gcStatus?.pendingDeletedManifestsCount > 0 && (
         <div className="card alert-card">
           <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
             <div>

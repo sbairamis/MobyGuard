@@ -933,4 +933,41 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         });
         Assert.Throws<InvalidOperationException>(() => invalidCidrFactory.CreateClient());
     }
+
+    [Fact]
+    public async Task UserCreationAndRename_BlocksReservedInternalActorUsernames()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var reserved in new[] { "mobyguard-ui", "MOBYGUARD-UI", "system", "System", "anonymous" })
+        {
+            var addRes = await adminClient.PostAsJsonAsync(
+                "/api/v1/User",
+                new AddUserDto
+                {
+                    Username = reserved,
+                    Password = "Valid!Pass2026#",
+                    UserTypeId = (int)PrimaryKeys.UserTypes.Service
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.BadRequest, addRes.StatusCode);
+            var addProblem = await addRes.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(ResponseMessages.InvalidUsername, addProblem!.Detail);
+
+            var updateRes = await adminClient.PutAsJsonAsync(
+                $"/api/v1/User/{(int)PrimaryKeys.UserTypes.User}",
+                new UpdateUserDto
+                {
+                    Username = reserved,
+                    UserTypeId = (int)PrimaryKeys.UserTypes.User,
+                    IsActive = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.BadRequest, updateRes.StatusCode);
+            var updateProblem = await updateRes.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(ResponseMessages.InvalidUsername, updateProblem!.Detail);
+        }
+    }
 }
