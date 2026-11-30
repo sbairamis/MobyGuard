@@ -358,7 +358,7 @@ export default function WebhooksPage({ notify }) {
                 required
                 value={repositoryPattern}
                 onChange={(e) => setRepositoryPattern(e.target.value)}
-                placeholder="*, mobyguard/*, or mobyguard/api"
+                placeholder="*, team-a/*, or team-a/api"
               />
             </label>
 

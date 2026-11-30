@@ -2,6 +2,16 @@ import { useEffect, useState } from 'react'
 import { api, formatDate } from '../api'
 import Icon from '../components/Icon'
 
+function parsePatterns(rule) {
+  if (Array.isArray(rule?.repositoryPatterns) && rule.repositoryPatterns.length > 0) {
+    return rule.repositoryPatterns
+  }
+  return String(rule?.repositoryPattern || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 export default function PermissionsPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
 
@@ -15,11 +25,15 @@ export default function PermissionsPage({ user, notify }) {
   const [loading, setLoading] = useState(true)
 
   const [usersList, setUsersList] = useState([])
+  const [availableRepos, setAvailableRepos] = useState([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRule, setEditingRule] = useState(null)
 
+  const [targetMode, setTargetMode] = useState('user') // 'user' | 'wildcard'
   const [formUserId, setFormUserId] = useState('')
-  const [formPattern, setFormPattern] = useState('')
+  const [formUsernamePattern, setFormUsernamePattern] = useState('')
+  const [formPatterns, setFormPatterns] = useState([])
+  const [patternInput, setPatternInput] = useState('')
   const [formPull, setFormPull] = useState(true)
   const [formPush, setFormPush] = useState(false)
   const [formDelete, setFormDelete] = useState(false)
@@ -64,9 +78,18 @@ export default function PermissionsPage({ user, notify }) {
     } catch {}
   }
 
+  async function loadAvailableRepos() {
+    if (!isAdmin) return
+    try {
+      const repos = await api.get('/api/v1/Registry/repositories')
+      setAvailableRepos((repos || []).map((r) => r.name).filter(Boolean))
+    } catch {}
+  }
+
   useEffect(() => {
     loadPermissions(1)
     loadUsersForDropdown()
+    loadAvailableRepos()
   }, [])
 
   useEffect(() => {
@@ -80,8 +103,11 @@ export default function PermissionsPage({ user, notify }) {
 
   function openAddModal() {
     setEditingRule(null)
+    setTargetMode(usersList.length > 0 ? 'user' : 'wildcard')
     setFormUserId(usersList[0]?.id ? String(usersList[0].id) : '')
-    setFormPattern('mobyguard/*')
+    setFormUsernamePattern('')
+    setFormPatterns([])
+    setPatternInput('')
     setFormPull(true)
     setFormPush(false)
     setFormDelete(false)
@@ -90,34 +116,96 @@ export default function PermissionsPage({ user, notify }) {
 
   function openEditModal(rule) {
     setEditingRule(rule)
-    setFormUserId(String(rule.userId))
-    setFormPattern(rule.repositoryPattern)
+    setTargetMode(rule.isWildcardUser ? 'wildcard' : 'user')
+    setFormUserId(rule.userId ? String(rule.userId) : '')
+    setFormUsernamePattern(rule.usernamePattern || '')
+    setFormPatterns(parsePatterns(rule))
+    setPatternInput('')
     setFormPull(rule.canPull)
     setFormPush(rule.canPush)
     setFormDelete(rule.canDelete)
     setModalOpen(true)
   }
 
+  function addPatternsFromText(rawText) {
+    const items = String(rawText || '')
+      .split(/[,;\n\r]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+
+    if (items.length === 0) return
+
+    setFormPatterns((prev) => {
+      const next = [...prev]
+      for (const item of items) {
+        if (!next.includes(item)) {
+          next.push(item)
+        }
+      }
+      return next
+    })
+  }
+
+  function handleCommitInput() {
+    if (!patternInput.trim()) return
+    addPatternsFromText(patternInput)
+    setPatternInput('')
+  }
+
+  function toggleCatalogRepo(repoName) {
+    const normalized = repoName.trim().toLowerCase()
+    setFormPatterns((prev) =>
+      prev.includes(normalized)
+        ? prev.filter((p) => p !== normalized)
+        : [...prev, normalized]
+    )
+  }
+
+  function removePattern(target) {
+    setFormPatterns((prev) => prev.filter((p) => p !== target))
+  }
+
   async function handleSaveRule(e) {
     e.preventDefault()
+
+    // Merge any un-committed text currently typed in the repository input box
+    const pendingItems = patternInput
+      .split(/[,;\n\r]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+
+    const mergedPatterns = Array.from(new Set([...formPatterns, ...pendingItems]))
+
+    if (mergedPatterns.length === 0) {
+      notify('Add at least one repository or pattern.', 'err')
+      return
+    }
+
     setSaving(true)
     try {
       if (editingRule) {
         await api.put(`/api/v1/RepositoryPermission/${editingRule.id}`, {
-          repositoryPattern: formPattern.trim().toLowerCase(),
+          repositoryPatterns: mergedPatterns,
           canPull: formPull,
           canPush: formPush,
           canDelete: formDelete
         })
         notify('Permission policy updated.', 'ok')
       } else {
-        await api.post('/api/v1/RepositoryPermission', {
-          userId: Number(formUserId),
-          repositoryPattern: formPattern.trim().toLowerCase(),
+        const payload = {
+          repositoryPatterns: mergedPatterns,
           canPull: formPull,
           canPush: formPush,
           canDelete: formDelete
-        })
+        }
+
+        if (targetMode === 'wildcard') {
+          payload.usernamePattern = formUsernamePattern.trim().toLowerCase()
+        } else {
+          payload.userId = Number(formUserId)
+        }
+
+        await api.post('/api/v1/RepositoryPermission', payload)
         notify('Permission policy created.', 'ok')
       }
       setModalOpen(false)
@@ -130,7 +218,8 @@ export default function PermissionsPage({ user, notify }) {
   }
 
   async function handleDeleteRule(rule) {
-    if (!window.confirm(`Delete permission rule "${rule.repositoryPattern}" for user "${rule.username}"?`)) {
+    const targetLabel = rule.isWildcardUser ? `wildcard "${rule.usernamePattern}"` : `user "${rule.username}"`
+    if (!window.confirm(`Delete permission policy "${rule.repositoryPattern}" for ${targetLabel}?`)) {
       return
     }
     try {
@@ -174,10 +263,10 @@ export default function PermissionsPage({ user, notify }) {
                 setSearchBy(e.target.value)
                 setFilterValue('')
               }}
-              style={{ width: 195 }}
+              style={{ width: 215 }}
             >
               <option value="0">All Fields (No Filter)</option>
-              <option value="username">By Username</option>
+              <option value="username">By Username / Pattern</option>
               <option value="pattern">By Repository Pattern</option>
             </select>
 
@@ -188,12 +277,12 @@ export default function PermissionsPage({ user, notify }) {
                 searchBy === '0'
                   ? 'Select a filter field first…'
                   : searchBy === 'username'
-                    ? 'Enter username…'
-                    : 'Enter pattern (e.g. mobyguard/*)…'
+                    ? 'Enter username or pattern (e.g. rpi-*)…'
+                    : 'Enter repository or pattern (e.g. namespace/*)…'
               }
               value={filterValue}
               onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
+              style={{ width: 290 }}
             />
 
             <button type="submit">
@@ -224,8 +313,8 @@ export default function PermissionsPage({ user, notify }) {
             <thead>
               <tr>
                 <th>ID</th>
-                <th>User</th>
-                <th>Repository Pattern</th>
+                <th>User / Pattern</th>
+                <th>Repositories</th>
                 <th>Allowed Actions</th>
                 <th>Updated</th>
                 {isAdmin && <th className="num">Manage</th>}
@@ -245,41 +334,63 @@ export default function PermissionsPage({ user, notify }) {
                   </td>
                 </tr>
               ) : (
-                permissions.map((rule) => (
-                  <tr key={rule.id}>
-                    <td className="muted mono">#{rule.id}</td>
-                    <td><b>{rule.username}</b></td>
-                    <td>
-                      <code style={{ fontSize: 13 }}>{rule.repositoryPattern}</code>
-                      {rule.repositoryPattern === '*' && (
-                        <span className="badge purple" style={{ marginLeft: 8 }}>Global + Catalog</span>
-                      )}
-                      {rule.repositoryPattern.endsWith('/*') && (
-                        <span className="badge accent" style={{ marginLeft: 8 }}>Namespace Wildcard</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="row" style={{ gap: 5 }}>
-                        {rule.canPull && <span className="badge info">pull</span>}
-                        {rule.canPush && <span className="badge ok">push</span>}
-                        {rule.canDelete && <span className="badge err">delete</span>}
-                      </div>
-                    </td>
-                    <td className="muted">{formatDate(rule.updatedAt)}</td>
-                    {isAdmin && (
-                      <td className="num">
-                        <div className="actions">
-                          <button className="sm" onClick={() => openEditModal(rule)}>
-                            <Icon name="edit" size={13} /> Edit
-                          </button>
-                          <button className="danger sm" aria-label={`Delete permission rule ${rule.repositoryPattern}`} onClick={() => handleDeleteRule(rule)}>
-                            <Icon name="trash" size={13} />
-                          </button>
+                permissions.map((rule) => {
+                  const repoPatterns = parsePatterns(rule)
+                  return (
+                    <tr key={rule.id}>
+                      <td className="muted mono">#{rule.id}</td>
+                      <td>
+                        {rule.isWildcardUser ? (
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <code style={{ fontSize: 13 }}>{rule.usernamePattern}</code>
+                            <span className="badge warn">Wildcard User</span>
+                          </div>
+                        ) : (
+                          <b>{rule.username}</b>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          {repoPatterns.map((pat) => (
+                            <span key={pat} className="row" style={{ gap: 4 }}>
+                              <code style={{ fontSize: 13 }}>{pat}</code>
+                              {pat === '*' && (
+                                <span className="badge purple">Global + Catalog</span>
+                              )}
+                              {pat.endsWith('/*') && (
+                                <span className="badge accent">Namespace</span>
+                              )}
+                            </span>
+                          ))}
                         </div>
                       </td>
-                    )}
-                  </tr>
-                ))
+                      <td>
+                        <div className="row" style={{ gap: 5 }}>
+                          {rule.canPull && <span className="badge info">pull</span>}
+                          {rule.canPush && <span className="badge ok">push</span>}
+                          {rule.canDelete && <span className="badge err">delete</span>}
+                        </div>
+                      </td>
+                      <td className="muted">{formatDate(rule.updatedAt)}</td>
+                      {isAdmin && (
+                        <td className="num">
+                          <div className="actions">
+                            <button className="sm" onClick={() => openEditModal(rule)}>
+                              <Icon name="edit" size={13} /> Edit
+                            </button>
+                            <button
+                              className="danger sm"
+                              aria-label={`Delete permission policy ${rule.repositoryPattern}`}
+                              onClick={() => handleDeleteRule(rule)}
+                            >
+                              <Icon name="trash" size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -320,7 +431,14 @@ export default function PermissionsPage({ user, notify }) {
 
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleSaveRule}>
+          <form
+            className="modal"
+            style={{ maxWidth: 540 }}
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveRule}
+          >
             <div className="modal-head">
               <h2>{editingRule ? `Edit Policy #${editingRule.id}` : 'Create Repository Permission Policy'}</h2>
               <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setModalOpen(false)}>
@@ -329,42 +447,131 @@ export default function PermissionsPage({ user, notify }) {
             </div>
 
             {!editingRule ? (
-              <label className="field">
-                User / Service Account
-                <select
-                  required
-                  value={formUserId}
-                  onChange={(e) => setFormUserId(e.target.value)}
-                >
-                  <option value="" disabled>Select user…</option>
-                  {usersList.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.username} ({u.userType})
-                    </option>
-                  ))}
-                </select>
-                <span className="field-hint">Note: Admin accounts automatically have full access to all repositories.</span>
-              </label>
+              <>
+                <div className="field">
+                  Policy Target
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={targetMode === 'user' ? 'active' : ''}
+                      onClick={() => setTargetMode('user')}
+                    >
+                      Specific User
+                    </button>
+                    <button
+                      type="button"
+                      className={targetMode === 'wildcard' ? 'active' : ''}
+                      onClick={() => setTargetMode('wildcard')}
+                    >
+                      Wildcard Pattern (e.g. rpi-*)
+                    </button>
+                  </div>
+                </div>
+
+                {targetMode === 'user' ? (
+                  <label className="field">
+                    User / Service Account
+                    <select
+                      required
+                      value={formUserId}
+                      onChange={(e) => setFormUserId(e.target.value)}
+                    >
+                      <option value="" disabled>Select user…</option>
+                      {usersList.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.username} ({u.userType})
+                        </option>
+                      ))}
+                    </select>
+                    <span className="field-hint">Note: Admin accounts automatically have full access to all repositories.</span>
+                  </label>
+                ) : (
+                  <label className="field">
+                    Username Pattern
+                    <input
+                      type="text"
+                      required
+                      value={formUsernamePattern}
+                      onChange={(e) => setFormUsernamePattern(e.target.value)}
+                      placeholder="rpi-*, lattepanda-*, or site01_*"
+                    />
+                    <span className="field-hint">
+                      Prefix wildcard ending in <code>*</code>. Applies automatically to every matching non-admin user or service account.
+                    </span>
+                  </label>
+                )}
+              </>
             ) : (
               <div className="field">
-                User
+                {editingRule.isWildcardUser ? 'Wildcard Username Pattern' : 'User'}
                 <input type="text" value={editingRule.username} disabled />
               </div>
             )}
 
-            <label className="field">
-              Repository Pattern
-              <input
-                type="text"
-                required
-                value={formPattern}
-                onChange={(e) => setFormPattern(e.target.value)}
-                placeholder="mobyguard/iot-api, mobyguard/*, or *"
-              />
+            <div className="field">
+              Repositories / Patterns
+              <div className="row" style={{ gap: 6 }}>
+                <input
+                  type="text"
+                  value={patternInput}
+                  onChange={(e) => setPatternInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault()
+                      handleCommitInput()
+                    }
+                  }}
+                  placeholder="Add repo or pattern (e.g. team-a/api, namespace/*, or *)"
+                />
+                <button type="button" onClick={handleCommitInput}>
+                  <Icon name="plus" size={14} /> Add
+                </button>
+              </div>
               <span className="field-hint">
-                Examples: <code>mobyguard/iot-api</code> (exact repo), <code>mobyguard/*</code> (entire namespace), or <code>*</code> (all repos + catalog).
+                Press <b>Enter</b> or comma to add multiple repositories to this single policy. Supports exact repos, <code>namespace/*</code>, or <code>*</code>.
               </span>
-            </label>
+
+              {formPatterns.length > 0 && (
+                <div className="chip-list" style={{ marginTop: 4 }}>
+                  {formPatterns.map((pat) => (
+                    <span key={pat} className="chip mono">
+                      {pat}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${pat}`}
+                        onClick={() => removePattern(pat)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {availableRepos.length > 0 && (
+                <div style={{ marginTop: 4 }}>
+                  <div className="field-hint" style={{ marginBottom: 4 }}>
+                    Existing registry repositories (click to toggle):
+                  </div>
+                  <div className="repo-picker">
+                    {availableRepos.map((repo) => {
+                      const selected = formPatterns.includes(repo.toLowerCase())
+                      return (
+                        <button
+                          key={repo}
+                          type="button"
+                          className={`repo-option${selected ? ' selected' : ''}`}
+                          onClick={() => toggleCatalogRepo(repo)}
+                        >
+                          {selected ? '✓ ' : '+ '}
+                          {repo}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="field">
               Allowed Registry Actions

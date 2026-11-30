@@ -358,7 +358,7 @@ export default function RetentionPoliciesPage({ notify }) {
                 required
                 value={repositoryPattern}
                 onChange={(e) => setRepositoryPattern(e.target.value)}
-                placeholder="*, ci/*, or mobyguard/backend"
+                placeholder="*, ci/*, or team-a/backend"
               />
               <span className="field-hint">
                 Use <code>*</code> for all repositories, <code>namespace/*</code> for a namespace, or an exact repository name.
