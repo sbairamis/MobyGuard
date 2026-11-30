@@ -186,7 +186,11 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -node
   -out certs/registry-auth.crt \
   -days 3650 \
   -subj "/CN=mobyguard-token-issuer"
-chmod 644 certs/*
+
+# Restrict the private key to MobyGuard's container user (UID 10001); only the public cert is readable by Registry
+sudo chown 10001:10001 certs/registry-auth.key
+chmod 600 certs/registry-auth.key
+chmod 644 certs/registry-auth.crt
 ```
 
 #### Certificate Roles and Trust Relationship
