@@ -83,9 +83,8 @@ builder.Services.AddApiVersioning(options =>
 {
     options.GroupNameFormat = "'v'VVV";
     options.SubstituteApiVersionInUrl = true;
-});
-
-builder.Services.AddOpenApi();
+})
+.AddOpenApi();
 
 builder.Services.AddSingleton<RegistryTokenSigner>();
 
@@ -229,7 +228,7 @@ using (var scope = app.Services.CreateScope())
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().WithDocumentPerVersion();
 }
 
 app.UseDefaultFiles();
