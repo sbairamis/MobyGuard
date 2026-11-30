@@ -7,6 +7,7 @@ using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
+using MobyGuard.Helpers;
 using MobyGuard.Pagination;
 
 namespace Tests;
@@ -282,5 +283,102 @@ public class WebhookSubscriptionTests : IClassFixture<CustomWebApplicationFactor
             && l.Target == "Slack Channel"
             && l.Details.Contains("hooks.slack.com")
             && !l.Details.Contains("T111/B222/S333"));
+    }
+
+    [Fact]
+    public async Task WebhookUrls_BlockSsrfTargets_AndMaskCredentialsInApiResponses()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        var blockedUrls = new[]
+        {
+            "http://hooks.slack.com/services/T00/B00/X00",
+            "https://localhost/webhook",
+            "https://127.0.0.1/webhook",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/internal",
+            "https://172.16.0.5/internal",
+            "https://192.168.1.10/internal",
+            "https://registry:5000/v2/",
+            "https://mobyguard.internal/api",
+            "https://[::1]/webhook",
+            "https://[::ffff:127.0.0.1]/webhook",
+            "https://[fc00::1]/webhook",
+            "https://[fe80::1]/webhook",
+            "https://user:pass@hooks.slack.com/services/T00/B00/X00"
+        };
+
+        foreach (var badUrl in blockedUrls)
+        {
+            var res = await adminClient.PostAsJsonAsync(
+                "/api/v1/WebhookSubscription",
+                new SaveWebhookSubscriptionDto
+                {
+                    Name = "SSRF Attempt",
+                    Provider = "Slack",
+                    TargetUrl = badUrl,
+                    RepositoryPattern = "*"
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        }
+
+        // Verify IP validator helper directly for edge ranges (CGNAT, multicast, NAT64, public)
+        Assert.False(WebhookUrlValidator.IsPublicRoutableIp(IPAddress.Parse("100.64.0.1")));
+        Assert.False(WebhookUrlValidator.IsPublicRoutableIp(IPAddress.Parse("224.0.0.1")));
+        Assert.False(WebhookUrlValidator.IsPublicRoutableIp(IPAddress.Parse("64:ff9b::127.0.0.1")));
+        Assert.True(WebhookUrlValidator.IsPublicRoutableIp(IPAddress.Parse("8.8.8.8")));
+        Assert.True(WebhookUrlValidator.IsPublicRoutableIp(IPAddress.Parse("2606:4700:4700::1111")));
+
+        // Create a valid subscription and verify API responses mask the secret path
+        var createRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/WebhookSubscription",
+            new SaveWebhookSubscriptionDto
+            {
+                Name = "Masked Slack",
+                Provider = "Slack",
+                TargetUrl = "https://hooks.slack.com/services/T99/B88/SECRETTOKEN",
+                RepositoryPattern = "*"
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+
+        var created = await createRes.Content.ReadFromJsonAsync<WebhookSubscriptionDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(created);
+        Assert.Equal("https://hooks.slack.com/••••••••", created.TargetUrl);
+
+        var fetched = await adminClient.GetFromJsonAsync<WebhookSubscriptionDto>(
+            $"/api/v1/WebhookSubscription/{created.Id}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(fetched);
+        Assert.Equal("https://hooks.slack.com/••••••••", fetched.TargetUrl);
+        Assert.DoesNotContain("SECRETTOKEN", fetched.TargetUrl);
+
+        // Updating with blank TargetUrl preserves the stored secret URL
+        var updateRes = await adminClient.PutAsJsonAsync(
+            $"/api/v1/WebhookSubscription/{created.Id}",
+            new SaveWebhookSubscriptionDto
+            {
+                Name = "Masked Slack Renamed",
+                Provider = "Slack",
+                TargetUrl = "",
+                RepositoryPattern = "team-a/*",
+                NotifyOnPush = true,
+                NotifyOnDelete = false,
+                NotifyOnRetention = false,
+                IsEnabled = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, updateRes.StatusCode);
+
+        _factory.OutboundWebhookHandler.Reset();
+        var testRes = await adminClient.PostAsync(
+            $"/api/v1/WebhookSubscription/{created.Id}/test",
+            null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, testRes.StatusCode);
+        var delivered = Assert.Single(_factory.OutboundWebhookHandler.ReceivedRequests);
+        Assert.Equal("https://hooks.slack.com/services/T99/B88/SECRETTOKEN", delivered.Url);
     }
 }

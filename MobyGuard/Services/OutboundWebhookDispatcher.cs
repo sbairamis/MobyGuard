@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
+using MobyGuard.Helpers;
 using MobyGuard.Repos;
 
 namespace MobyGuard.Services;
@@ -82,6 +83,25 @@ public class OutboundWebhookDispatcher(
         string eventType)
     {
         var nowUtc = DateTime.UtcNow;
+
+        if (!WebhookUrlValidator.IsValidPublicWebhookUrl(subscription.TargetUrl, out _))
+        {
+            logger.LogWarning("Blocked outbound webhook delivery for subscription {Id} ({Provider}) due to disallowed target URL.", subscription.Id, subscription.Provider);
+
+            subscription.LastTriggeredAt = nowUtc;
+            subscription.LastStatusCode = 0;
+            subscription.UpdatedAt = nowUtc;
+
+            return new WebhookDeliveryResultDto
+            {
+                SubscriptionId = subscription.Id,
+                Provider = subscription.Provider,
+                Success = false,
+                StatusCode = 0,
+                ResponseBody = "Webhook target URL is not allowed."
+            };
+        }
+
         var payloadJson = BuildPayloadJson(
             subscription.Provider,
             title,
@@ -98,7 +118,6 @@ public class OutboundWebhookDispatcher(
             using var response = await client.PostAsync(subscription.TargetUrl, content);
 
             var statusCode = (int)response.StatusCode;
-            var responseBody = await response.Content.ReadAsStringAsync();
 
             subscription.LastTriggeredAt = nowUtc;
             subscription.LastStatusCode = statusCode;
@@ -110,7 +129,9 @@ public class OutboundWebhookDispatcher(
                 Provider = subscription.Provider,
                 Success = response.IsSuccessStatusCode,
                 StatusCode = statusCode,
-                ResponseBody = responseBody.Length > 500 ? responseBody[..500] : responseBody
+                ResponseBody = response.IsSuccessStatusCode
+                    ? "Delivered"
+                    : $"Remote endpoint returned HTTP {statusCode}."
             };
         }
         catch (Exception ex)
@@ -127,7 +148,7 @@ public class OutboundWebhookDispatcher(
                 Provider = subscription.Provider,
                 Success = false,
                 StatusCode = 0,
-                ResponseBody = ex.Message
+                ResponseBody = "Webhook delivery failed."
             };
         }
     }

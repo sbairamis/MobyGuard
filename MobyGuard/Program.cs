@@ -96,6 +96,11 @@ builder.Services.AddHttpClient("DockerRegistry", client =>
 builder.Services.AddHttpClient("OutboundWebhook", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    ConnectCallback = WebhookUrlValidator.ConnectWithSsrfCheckAsync
 });
 
 builder.Services.AddScoped<AuditService>();

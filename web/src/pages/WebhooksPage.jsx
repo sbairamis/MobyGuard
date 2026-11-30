@@ -66,7 +66,7 @@ export default function WebhooksPage({ notify }) {
     setEditingSub(sub)
     setName(sub.name)
     setProvider(sub.provider)
-    setTargetUrl(sub.targetUrl)
+    setTargetUrl('')
     setRepositoryPattern(sub.repositoryPattern)
     setNotifyOnPush(sub.notifyOnPush)
     setNotifyOnDelete(sub.notifyOnDelete)
@@ -335,18 +335,20 @@ export default function WebhooksPage({ notify }) {
             </div>
 
             <label className="field">
-              Incoming Webhook URL
+              Incoming Webhook URL {editingSub ? '(leave blank to keep current)' : ''}
               <input
                 type="url"
-                required
+                required={!editingSub}
                 value={targetUrl}
                 onChange={(e) => setTargetUrl(e.target.value)}
                 placeholder={
-                  provider === 'Slack'
-                    ? 'https://hooks.slack.com/services/T000.../B000.../XXXX...'
-                    : provider === 'Discord'
-                      ? 'https://discord.com/api/webhooks/123456789/abcdef...'
-                      : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
+                  editingSub
+                    ? `Current: ${editingSub.targetUrl}`
+                    : provider === 'Slack'
+                      ? 'https://hooks.slack.com/services/T000.../B000.../XXXX...'
+                      : provider === 'Discord'
+                        ? 'https://discord.com/api/webhooks/123456789/abcdef...'
+                        : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
                 }
               />
             </label>

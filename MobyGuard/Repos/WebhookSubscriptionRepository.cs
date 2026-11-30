@@ -1,10 +1,10 @@
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using MobyGuard.Classes;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
+using MobyGuard.Helpers;
 using MobyGuard.Services;
 
 namespace MobyGuard.Repos;
@@ -26,11 +26,12 @@ public class WebhookSubscriptionRepository(
     {
         try
         {
-            var items = await context.WebhookSubscriptions
+            var entities = await context.WebhookSubscriptions
                 .AsNoTracking()
                 .OrderBy(w => w.Id)
-                .Select(ToDto)
                 .ToListAsync();
+
+            var items = entities.Select(MapToDto).ToList();
 
             return Result<List<WebhookSubscriptionDto>>.Success(items);
         }
@@ -45,18 +46,16 @@ public class WebhookSubscriptionRepository(
     {
         try
         {
-            var item = await context.WebhookSubscriptions
+            var entity = await context.WebhookSubscriptions
                 .AsNoTracking()
-                .Where(w => w.Id == id)
-                .Select(ToDto)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(w => w.Id == id);
 
-            if (item is null)
+            if (entity is null)
             {
                 return Result<WebhookSubscriptionDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.WebhookSubscriptionNotFound);
             }
 
-            return Result<WebhookSubscriptionDto>.Success(item);
+            return Result<WebhookSubscriptionDto>.Success(MapToDto(entity));
         }
         catch (Exception ex)
         {
@@ -69,7 +68,7 @@ public class WebhookSubscriptionRepository(
     {
         try
         {
-            var error = ValidateDto(dto, out var normalizedName, out var normalizedProvider, out var normalizedUrl, out var normalizedPattern);
+            var error = ValidateDto(dto, requireTargetUrl: true, out var normalizedName, out var normalizedProvider, out var normalizedUrl, out var normalizedPattern);
             if (error is not null)
             {
                 return Result<WebhookSubscriptionDto>.Failure(RepositoryStatus.BadRequest, error);
@@ -127,11 +126,13 @@ public class WebhookSubscriptionRepository(
                 return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.WebhookSubscriptionNotFound);
             }
 
-            var error = ValidateDto(dto, out var normalizedName, out var normalizedProvider, out var normalizedUrl, out var normalizedPattern);
+            var error = ValidateDto(dto, requireTargetUrl: false, out var normalizedName, out var normalizedProvider, out var normalizedUrl, out var normalizedPattern);
             if (error is not null)
             {
                 return Result.Failure(RepositoryStatus.BadRequest, error);
             }
+
+            var effectiveUrl = string.IsNullOrEmpty(normalizedUrl) ? entity.TargetUrl : normalizedUrl;
 
             if (await context.WebhookSubscriptions.AnyAsync(w => w.Id != id && w.Name == normalizedName))
             {
@@ -141,7 +142,7 @@ public class WebhookSubscriptionRepository(
             var changeDetails = AuditService.Diff(
                 ("name", entity.Name, normalizedName),
                 ("provider", entity.Provider, normalizedProvider),
-                ("host", GetHost(entity.TargetUrl), GetHost(normalizedUrl)),
+                ("host", GetHost(entity.TargetUrl), GetHost(effectiveUrl)),
                 ("pattern", entity.RepositoryPattern, normalizedPattern),
                 ("events",
                     FormatEvents(entity.NotifyOnPush, entity.NotifyOnDelete, entity.NotifyOnRetention),
@@ -149,15 +150,15 @@ public class WebhookSubscriptionRepository(
                 ("enabled", entity.IsEnabled, dto.IsEnabled));
 
             // The full URL is a credential, so only record that it changed (e.g. token rotation on the same host).
-            if (!string.Equals(entity.TargetUrl, normalizedUrl, StringComparison.Ordinal)
-                && string.Equals(GetHost(entity.TargetUrl), GetHost(normalizedUrl), StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(entity.TargetUrl, effectiveUrl, StringComparison.Ordinal)
+                && string.Equals(GetHost(entity.TargetUrl), GetHost(effectiveUrl), StringComparison.OrdinalIgnoreCase))
             {
                 changeDetails = string.IsNullOrEmpty(changeDetails) ? "url: changed" : $"{changeDetails}; url: changed";
             }
 
             entity.Name = normalizedName;
             entity.Provider = normalizedProvider;
-            entity.TargetUrl = normalizedUrl;
+            entity.TargetUrl = effectiveUrl;
             entity.RepositoryPattern = normalizedPattern;
             entity.NotifyOnPush = dto.NotifyOnPush;
             entity.NotifyOnDelete = dto.NotifyOnDelete;
@@ -273,6 +274,7 @@ public class WebhookSubscriptionRepository(
 
     private static string? ValidateDto(
         SaveWebhookSubscriptionDto dto,
+        bool requireTargetUrl,
         out string normalizedName,
         out string normalizedProvider,
         out string normalizedUrl,
@@ -291,10 +293,12 @@ public class WebhookSubscriptionRepository(
             return ResponseMessages.InvalidWebhookSubscription;
         }
 
-        if (!Uri.TryCreate(normalizedUrl, UriKind.Absolute, out var parsedUri)
-            || (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps))
+        if (requireTargetUrl || !string.IsNullOrEmpty(normalizedUrl))
         {
-            return ResponseMessages.InvalidWebhookSubscription;
+            if (!WebhookUrlValidator.IsValidPublicWebhookUrl(normalizedUrl, out _))
+            {
+                return ResponseMessages.InvalidWebhookSubscription;
+            }
         }
 
         if (!RepositoryPermissionRepository.IsValidPattern(normalizedPattern))
@@ -315,24 +319,7 @@ public class WebhookSubscriptionRepository(
         Id = w.Id,
         Name = w.Name,
         Provider = w.Provider,
-        TargetUrl = w.TargetUrl,
-        RepositoryPattern = w.RepositoryPattern,
-        NotifyOnPush = w.NotifyOnPush,
-        NotifyOnDelete = w.NotifyOnDelete,
-        NotifyOnRetention = w.NotifyOnRetention,
-        IsEnabled = w.IsEnabled,
-        LastTriggeredAt = w.LastTriggeredAt,
-        LastStatusCode = w.LastStatusCode,
-        CreatedAt = w.CreatedAt,
-        UpdatedAt = w.UpdatedAt
-    };
-
-    private static readonly Expression<Func<WebhookSubscription, WebhookSubscriptionDto>> ToDto = w => new WebhookSubscriptionDto
-    {
-        Id = w.Id,
-        Name = w.Name,
-        Provider = w.Provider,
-        TargetUrl = w.TargetUrl,
+        TargetUrl = WebhookUrlValidator.MaskTargetUrl(w.TargetUrl),
         RepositoryPattern = w.RepositoryPattern,
         NotifyOnPush = w.NotifyOnPush,
         NotifyOnDelete = w.NotifyOnDelete,

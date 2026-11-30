@@ -12,7 +12,6 @@ public class SaveWebhookSubscriptionDto
     [MaxLength(32)]
     public string Provider { get; set; } = "Slack";
 
-    [Required]
     [MaxLength(1000)]
     public string TargetUrl { get; set; } = string.Empty;
 
