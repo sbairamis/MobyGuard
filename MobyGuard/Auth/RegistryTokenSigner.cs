@@ -37,21 +37,36 @@ public sealed class RegistryTokenSigner : IDisposable
         _privateKey = _certificate.GetECDsaPrivateKey()
                       ?? throw new InvalidOperationException("The configured registry token certificate must have an ECDSA private key.");
 
+        if (_privateKey.KeySize != 256)
+        {
+            _privateKey.Dispose();
+            _certificate.Dispose();
+            throw new InvalidOperationException($"The configured registry token ECDSA key must use curve P-256 (256-bit), but was {_privateKey.KeySize}-bit.");
+        }
+
         _keyId = ComputeLibtrustKeyId(_certificate);
         _certBase64Der = Convert.ToBase64String(_certificate.RawData);
     }
 
     public string KeyId => _keyId;
 
+    public string Service => _options.Service;
+
     public (string Token, int ExpiresInSeconds, DateTime IssuedAtUtc) CreateToken(
         string subject,
         string? requestedService,
         List<RegistryAccessEntryDto> accessEntries)
     {
+        if (!string.IsNullOrWhiteSpace(requestedService)
+            && !string.Equals(requestedService.Trim(), _options.Service, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"Requested token service '{requestedService}' does not match configured service '{_options.Service}'.", nameof(requestedService));
+        }
+
         var issuedAt = DateTime.UtcNow;
         var expiresInSeconds = _options.TokenExpiryMinutes * 60;
         var expiresAt = issuedAt.AddSeconds(expiresInSeconds);
-        var audience = !string.IsNullOrWhiteSpace(requestedService) ? requestedService : _options.Service;
+        var audience = _options.Service;
 
         var header = new Dictionary<string, object>
         {

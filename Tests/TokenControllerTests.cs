@@ -7,8 +7,11 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using MobyGuard.Auth;
 using MobyGuard.Classes;
+using MobyGuard.Configuration;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
 using MobyGuard.Database.Dtos.TokenDtos;
@@ -287,5 +290,56 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal("P-256", jwks.Keys[0].Crv);
         Assert.Equal("ES256", jwks.Keys[0].Alg);
         Assert.False(string.IsNullOrWhiteSpace(jwks.Keys[0].Kid));
+    }
+
+    [Fact]
+    public async Task GetToken_MismatchedServiceAudience_ReturnsBadRequest()
+    {
+        var client = CreateBasicAuthClient("Admin", "admin");
+
+        var response = await client.GetAsync(
+            "/api/v1/Token?service=other-service&scope=repository:mobyguard/api:pull",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ResponseMessages.InvalidTokenService, problem!.Detail);
+    }
+
+    [Fact]
+    public void RegistryTokenSigner_RejectsNonP256EcdsaKey()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "mobyguard-keysize-test", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var ecdsa384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+            var req = new CertificateRequest("CN=mobyguard-test-p384", ecdsa384, HashAlgorithmName.SHA384);
+            using var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+
+            var certPath = Path.Combine(tempDir, "p384.crt");
+            var keyPath = Path.Combine(tempDir, "p384.key");
+            File.WriteAllText(certPath, cert.ExportCertificatePem());
+            File.WriteAllText(keyPath, ecdsa384.ExportPkcs8PrivateKeyPem());
+
+            var options = Options.Create(new RegistryTokenOptions
+            {
+                Issuer = "mobyguard-token-issuer",
+                Service = "registry",
+                CertificatePath = certPath,
+                PrivateKeyPath = keyPath,
+                RegistryUrl = "http://registry:5000"
+            });
+
+            Assert.Throws<InvalidOperationException>(() => new RegistryTokenSigner(options));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 }

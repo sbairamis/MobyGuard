@@ -27,6 +27,12 @@ public class TokenRepository(
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(service)
+                && !string.Equals(service.Trim(), tokenSigner.Service, StringComparison.Ordinal))
+            {
+                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidTokenService);
+            }
+
             if (!TryParseBasicAuth(authorizationHeader, out var username, out var password))
             {
                 return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);

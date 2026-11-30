@@ -51,6 +51,8 @@ public class ResponseMessages
 
     public const string InvalidManifestReference = "_invalidManifestReference";
 
+    public const string InvalidTokenService = "_invalidTokenService";
+
     public const string NoPermissionActionsSelected = "_noPermissionActionsSelected";
 
 
