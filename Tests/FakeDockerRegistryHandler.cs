@@ -19,8 +19,8 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
     private readonly object _lock = new();
     private HashSet<string> _repositories = new(StringComparer.OrdinalIgnoreCase) { "team-a/demo-app", "team-b/secret-app" };
-    private HashSet<string> _demoTags = new(StringComparer.OrdinalIgnoreCase) { "v1.0.0" };
-    private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _demoTags = new(StringComparer.Ordinal) { "v1.0.0" };
+    private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.Ordinal);
 
     private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
 
@@ -34,8 +34,8 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         lock (_lock)
         {
             _repositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "team-a/demo-app", "team-b/secret-app" };
-            _demoTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "v1.0.0" };
-            _customDemoTagMeta = new Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)>(StringComparer.OrdinalIgnoreCase);
+            _demoTags = new HashSet<string>(StringComparer.Ordinal) { "v1.0.0" };
+            _customDemoTagMeta = new Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)>(StringComparer.Ordinal);
             CatalogRequestCount = 0;
             TagsRequestCount = 0;
             CapturedTokenSubjects.Clear();

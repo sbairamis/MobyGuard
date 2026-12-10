@@ -873,7 +873,8 @@ public partial class RegistryRepository(
     /// </summary>
     private static async Task<(List<string>? Tags, bool Truncated)> FetchAllTagsAsync(HttpClient client, string repoName)
     {
-        var allTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Tags are case-sensitive in the OCI distribution spec: "v1" and "V1" are two different tags.
+        var allTags = new HashSet<string>(StringComparer.Ordinal);
         string? nextTagsUrl = $"/v2/{repoName}/tags/list?n=100";
         const int maxTagPages = 500;
         var tagPagesFetched = 0;
@@ -929,8 +930,10 @@ public partial class RegistryRepository(
             }
         }
 
-        var tags = allTags.ToList();
-        tags.Sort(StringComparer.OrdinalIgnoreCase);
+        var tags = allTags
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t, StringComparer.Ordinal)
+            .ToList();
         return (tags, !string.IsNullOrEmpty(nextTagsUrl));
     }
 
