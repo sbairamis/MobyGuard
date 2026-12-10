@@ -417,6 +417,24 @@ server {
 
 ---
 
+## Reclaiming Storage (Garbage Collection)
+
+Deleting images in MobyGuard (by hand or through retention policies) only unlinks their manifests. The registry frees the disk space when you run its garbage collector:
+
+```bash
+# registry:3 (CNCF Distribution v3)
+docker exec registry /bin/registry garbage-collect /etc/distribution/config.yml
+
+# registry:2
+docker exec registry /bin/registry garbage-collect /etc/docker/registry/config.yml
+```
+
+* **Pause pushes while it runs.** Either stop the registry and run the collector in a one-off container with the same volume and config, or put the registry in read-only mode by setting `REGISTRY_STORAGE_MAINTENANCE_READONLY='{"enabled":true}'` and restarting it. Blobs uploaded during a collection can be deleted, which leaves the pushed images broken.
+* **Leave out `--delete-untagged`.** Plain collection already frees everything MobyGuard deletes. The flag also deletes untagged OCI referrers such as signatures and SBOMs. On `registry:2` it additionally deletes the platform manifests of every multi-arch image, so pulls of those tags fail afterwards (verified against `registry:2.8.3`; `registry:3.1.4` keeps them).
+* Add `--dry-run` to list what would be removed without deleting anything, then click **Mark GC Completed** in the Images page once the collection has run.
+
+---
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

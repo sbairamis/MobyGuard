@@ -163,14 +163,23 @@ export default function RegistryPage({ user, notify }) {
               <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
                 Deleting tags unlinks manifest references in Docker Registry. Run garbage collection on the registry container to reclaim disk blocks.
               </p>
+              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+                Stop pushes first (stop the registry, or set it to read-only mode): blobs uploaded while GC runs can be
+                deleted. Do not add <code>--delete-untagged</code>: it removes unattached signatures and SBOMs, and on
+                registry:2 it also deletes the platform images of every multi-arch tag.
+              </p>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <button
-                className="sm"
-                onClick={() => copyText(gcStatus.recommendedCommand, 'GC command')}
-              >
-                <Icon name="copy" size={13} /> Copy GC Command
-              </button>
+              {(gcStatus.commands?.length ? gcStatus.commands : [{ registry: 'GC', command: gcStatus.recommendedCommand }]).map((c) => (
+                <button
+                  key={c.registry}
+                  className="sm"
+                  title={c.command}
+                  onClick={() => copyText(c.command, `${c.registry} GC command`)}
+                >
+                  <Icon name="copy" size={13} /> Copy {c.registry} command
+                </button>
+              ))}
               {isAdmin && (
                 <button className="primary sm" onClick={handleAcknowledgeGc}>
                   Mark GC Completed
