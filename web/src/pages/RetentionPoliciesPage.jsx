@@ -406,7 +406,7 @@ export default function RetentionPoliciesPage({ notify }) {
             </span>
 
             <label className="field">
-              Protected Tag Patterns (Comma-Separated)
+              Protected Tag Patterns
               <input
                 type="text"
                 value={protectedTagPatterns}
@@ -414,7 +414,8 @@ export default function RetentionPoliciesPage({ notify }) {
                 placeholder="latest,prod*,v*"
               />
               <span className="field-hint">
-                Tags matching these patterns (and any shared digests they reference) are never deleted.
+                Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
+                spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
               </span>
             </label>
 

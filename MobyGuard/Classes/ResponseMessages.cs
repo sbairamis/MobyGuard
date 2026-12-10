@@ -73,6 +73,7 @@ public class ResponseMessages
     public const string RetentionPolicyExists = "_retentionPolicyAlreadyExists";
 
     public const string InvalidRetentionPolicyRule = "_invalidRetentionPolicyRule";
+    public const string InvalidProtectedTagPattern = "_invalidProtectedTagPattern";
 
     public const string WebhookSubscriptionNotFound = "_webhookSubscriptionNotFound";
 
