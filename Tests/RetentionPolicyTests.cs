@@ -427,6 +427,40 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(["1.2", "1.2.0", "1.3", "1.3.0", "v1.0.0"], remaining.Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData("latest prod*", new[] { "latest", "prod*" })]
+    [InlineData("latest;v*\nrelease-?", new[] { "latest", "v*", "release-?" })]
+    [InlineData(" , latest,,\tLATEST ", new[] { "latest" })]
+    [InlineData("", new string[0])]
+    public void ParseProtectedPatterns_AcceptsCommasSemicolonsAndWhitespace(string raw, string[] expected)
+    {
+        Assert.Equal(expected, MobyGuard.Repos.RetentionPolicyRepository.ParseProtectedPatterns(raw));
+    }
+
+    [Fact]
+    public async Task ProtectedPatterns_SpaceSeparatedListProtectsEachPattern_AndUnmatchablePatternsAreRejected()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        var regexLike = await adminClient.PostAsJsonAsync(
+            "/api/v1/RetentionPolicy",
+            new SaveRetentionPolicyDto { Name = "Regex Pattern", RepositoryPattern = "team-a/*", KeepLastCount = 1, ProtectedTagPatterns = "^v[0-9]+$" },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, regexLike.StatusCode);
+        var problem = await regexLike.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ResponseMessages.InvalidProtectedTagPattern, problem!.Detail);
+
+        _factory.RegistryHandler.SetDemoTagManifest("prod-2026", "sha256:9a11111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(300));
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:9a22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(1));
+
+        var policy = await CreatePolicyAsync(adminClient, "Space Separated", keepLastCount: 1, protectedTagPatterns: "prod*  v*");
+        Assert.Equal("prod*,v*", policy.ProtectedTagPatterns);
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(0, report.DeletedTagsCount);
+        Assert.Contains("prod-2026", await GetTagsAsync(adminClient));
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

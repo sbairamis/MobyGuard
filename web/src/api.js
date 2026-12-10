@@ -34,6 +34,7 @@ const ERROR_MESSAGES = {
   _retentionPolicyNotFound: 'Retention policy not found.',
   _retentionPolicyAlreadyExists: 'A retention policy with that name already exists.',
   _invalidRetentionPolicyRule: 'Specify a policy name and at least one retention rule (Keep Last N Tags >= 1 or Max Age Days >= 1).',
+  _invalidProtectedTagPattern: 'Invalid protected tag pattern. Use tag characters (letters, digits, "_", ".", "-") plus "*" and "?" wildcards, separated by commas or spaces.',
   _webhookSubscriptionNotFound: 'Webhook subscription not found.',
   _webhookSubscriptionAlreadyExists: 'A webhook subscription with that name already exists.',
   _invalidWebhookSubscription: 'Provide a valid name, provider (Slack, Discord, or Teams), public HTTPS URL, and at least one event trigger.',

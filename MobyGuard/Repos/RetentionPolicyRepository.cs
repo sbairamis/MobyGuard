@@ -1,6 +1,7 @@
 using System.IO.Enumeration;
 using System.Linq.Expressions;
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using MobyGuard.Classes;
 using MobyGuard.Database.Context;
@@ -516,9 +517,14 @@ public class RetentionPolicyRepository(
     {
         normalizedName = dto.Name?.Trim() ?? string.Empty;
         normalizedPattern = dto.RepositoryPattern?.Trim().ToLowerInvariant() ?? string.Empty;
-        normalizedProtected = string.Join(
-            ",",
-            ParseProtectedPatterns(dto.ProtectedTagPatterns));
+        var protectedPatterns = ParseProtectedPatterns(dto.ProtectedTagPatterns);
+        normalizedProtected = string.Join(",", protectedPatterns);
+
+        // A pattern that can never match a tag protects nothing, silently. Reject it instead.
+        if (protectedPatterns.Any(p => !ProtectedTagPatternRegex.IsMatch(p)))
+        {
+            return ResponseMessages.InvalidProtectedTagPattern;
+        }
 
         if (string.IsNullOrWhiteSpace(normalizedName))
         {
@@ -604,12 +610,18 @@ public class RetentionPolicyRepository(
             return [];
         }
 
+        // Accept commas, semicolons and any whitespace: "latest prod*" must mean two patterns, not one that
+        // matches nothing.
         return raw
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Split(ProtectedTagPatternSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    private static readonly char[] ProtectedTagPatternSeparators = [',', ';', ' ', '\t', '\r', '\n'];
+
+    // OCI tag characters plus the * and ? wildcards, up to the 128-character tag limit.
+    private static readonly Regex ProtectedTagPatternRegex = new(@"^[A-Za-z0-9_.\-*?]{1,128}$", RegexOptions.Compiled);
 
     internal static string? FindMatchingProtectedPattern(string tag, List<string> patterns)
     {
