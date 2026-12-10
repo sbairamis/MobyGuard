@@ -242,7 +242,7 @@ notifications:
 ```
 
 ### 2. Configure `compose.yml`
-Save the following configuration as `compose.yml` *(binds `127.0.0.1` by default so external callers cannot bypass reverse proxy headers; set `TRUSTED_PROXIES` to your reverse proxy IP/CIDR if the proxy connects over a Docker bridge network)*:
+Save the following configuration as `compose.yml` *(binds `127.0.0.1` by default so external callers cannot bypass reverse proxy headers; behind a reverse proxy, set `TRUSTED_PROXIES` as described in [Reverse Proxy & TLS Termination](#reverse-proxy--tls-termination-recommended))*:
 
 ```yaml
 services:
@@ -363,6 +363,12 @@ docker compose up -d
 Because `docker login` transmits credentials using HTTP Basic authentication (`GET /api/v1/Token`) and the web dashboard uses `HttpOnly; SameSite=Strict` session cookies, **running MobyGuard and Docker Registry behind a TLS-terminating reverse proxy over HTTPS is strongly recommended in production**.
 
 When placing MobyGuard behind a reverse proxy on the same host, bind MobyGuard's port to loopback (`127.0.0.1:5090:5090`) or keep it on an internal Docker network so external clients must pass through the proxy.
+
+Set `TRUSTED_PROXIES` to the proxy's IP or subnet. Inside Docker the proxy never connects from loopback (a host proxy reaching a `127.0.0.1`-bound port arrives from the bridge gateway), so without it MobyGuard ignores `X-Forwarded-For` and `X-Forwarded-Proto`: every client appears with the proxy's IP in audit logs and login lockouts, and session cookies are not marked `Secure`. MobyGuard logs a warning when this happens. To find the subnet:
+
+```bash
+docker network inspect registry-net -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
 
 ### Option A: Caddy (`Caddyfile`) — Single Domain for Registry + MobyGuard
 Caddy provisions and renews Let's Encrypt TLS certificates automatically. This example routes `/v2/*` image traffic to Docker Registry and all `/api/*` + Web UI traffic to MobyGuard on a single domain:
