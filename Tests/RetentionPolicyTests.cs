@@ -324,6 +324,50 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Contains("build-old", await GetTagsAsync(adminClient));
     }
 
+    [Theory]
+    // keepLast, maxAgeDays, index (0 = newest), ageDays (null = unknown), expected
+    [InlineData(2, null, 1, 400, false)]
+    [InlineData(2, null, 2, 1, true)]
+    [InlineData(null, 30, 0, 31, true)]
+    [InlineData(null, 30, 0, 29, false)]
+    [InlineData(null, 30, 5, null, false)]
+    [InlineData(2, 30, 0, 400, false)] // newest N are a floor: never cut by Max Age
+    [InlineData(2, 30, 1, 400, false)]
+    [InlineData(2, 30, 2, 400, true)]
+    [InlineData(2, 30, 2, 10, false)] // beyond N but still recent
+    public void EvaluateExpiry_RequiresEveryConfiguredRuleToAgree(int? keepLast, int? maxAgeDays, int index, int? ageDays, bool expected)
+    {
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var policy = new RetentionPolicy { Name = "t", KeepLastCount = keepLast, MaxAgeDays = maxAgeDays };
+        DateTime? createdAt = ageDays.HasValue ? now.AddDays(-ageDays.Value) : null;
+
+        var (expired, _) = MobyGuard.Repos.RetentionPolicyRepository.EvaluateExpiry(policy, index, createdAt, now);
+
+        Assert.Equal(expected, expired);
+    }
+
+    [Fact]
+    public async Task ExecutePolicy_WithKeepLastAndMaxAge_NeverDeletesTheNewestN()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // A repository that stopped receiving pushes: every tag is older than Max Age.
+        _factory.RegistryHandler.SetDemoTagManifest("build-a", "sha256:e111111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(62));
+        _factory.RegistryHandler.SetDemoTagManifest("build-b", "sha256:e222222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(61));
+        _factory.RegistryHandler.SetDemoTagManifest("build-c", "sha256:e333333333333333333333333333333333333333333333333333333333333333", DaysAgoIso(60));
+
+        var policy = await CreatePolicyAsync(adminClient, "Keep Floor", keepLastCount: 2, maxAgeDays: 30, protectedTagPatterns: "v*");
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(1, report.DeletedTagsCount);
+        var tags = await GetTagsAsync(adminClient);
+        Assert.DoesNotContain("build-a", tags);
+        Assert.Contains("build-b", tags);
+        Assert.Contains("build-c", tags);
+    }
+
+    private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
+
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(
         HttpClient client,
         string name,
