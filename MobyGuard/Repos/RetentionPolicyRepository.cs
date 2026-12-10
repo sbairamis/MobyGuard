@@ -337,20 +337,9 @@ public class RetentionPolicyRepository(
                 for (var index = 0; index < nonProtected.Count; index++)
                 {
                     var snap = nonProtected[index];
-                    string? expireReason = null;
+                    var (expired, reason) = EvaluateExpiry(policy, index, snap.CreatedAt, nowUtc);
 
-                    if (policy.KeepLastCount.HasValue && index >= policy.KeepLastCount.Value)
-                    {
-                        expireReason = $"Exceeded KeepLastCount ({policy.KeepLastCount.Value})";
-                    }
-                    else if (policy.MaxAgeDays.HasValue
-                             && snap.CreatedAt.HasValue
-                             && (nowUtc - snap.CreatedAt.Value).TotalDays > policy.MaxAgeDays.Value)
-                    {
-                        expireReason = $"Older than {policy.MaxAgeDays.Value} day(s)";
-                    }
-
-                    if (expireReason is null)
+                    if (!expired)
                     {
                         keptDigests.Add(snap.Digest);
                         executionResult.Items.Add(new RetentionTagActionDto
@@ -360,12 +349,12 @@ public class RetentionPolicyRepository(
                             Digest = snap.Digest,
                             CreatedAt = snap.CreatedAt,
                             Action = "Kept",
-                            Reason = "Within retention policy limits"
+                            Reason = reason
                         });
                     }
                     else
                     {
-                        candidateRemovals.Add((snap.Tag, snap.Digest, snap.CreatedAt, expireReason));
+                        candidateRemovals.Add((snap.Tag, snap.Digest, snap.CreatedAt, reason));
                     }
                 }
 
@@ -487,6 +476,45 @@ public class RetentionPolicyRepository(
             logger.LogError(ex, "An unexpected error occurred while executing retention policy {Id}.", id);
             return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
+    }
+
+    /// <summary>
+    /// Decides whether the tag at <paramref name="newestFirstIndex"/> (0 = newest non-protected tag) expires.
+    /// Each configured rule must agree before a tag is deleted: Keep Last N is a floor that Max Age can never
+    /// cut into, and Max Age spares recent tags beyond the newest N.
+    /// </summary>
+    internal static (bool Expired, string Reason) EvaluateExpiry(
+        RetentionPolicy policy,
+        int newestFirstIndex,
+        DateTime? createdAt,
+        DateTime nowUtc)
+    {
+        var keepLast = policy.KeepLastCount;
+        var maxAgeDays = policy.MaxAgeDays;
+
+        if (keepLast.HasValue && newestFirstIndex < keepLast.Value)
+        {
+            return (false, $"Among the newest {keepLast.Value}");
+        }
+
+        if (maxAgeDays.HasValue)
+        {
+            if (!createdAt.HasValue)
+            {
+                return (false, "Creation date unknown, so it cannot be judged by age");
+            }
+
+            if ((nowUtc - createdAt.Value).TotalDays <= maxAgeDays.Value)
+            {
+                return (false, $"Not older than {maxAgeDays.Value} day(s)");
+            }
+
+            return (true, keepLast.HasValue
+                ? $"Beyond the newest {keepLast.Value} and older than {maxAgeDays.Value} day(s)"
+                : $"Older than {maxAgeDays.Value} day(s)");
+        }
+
+        return (true, $"Beyond the newest {keepLast!.Value}");
     }
 
     private static string DescribePolicy(RetentionPolicy policy) => AuditService.Describe(

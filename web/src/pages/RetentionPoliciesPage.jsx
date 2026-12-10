@@ -380,7 +380,7 @@ export default function RetentionPoliciesPage({ notify }) {
                   onChange={(e) => setKeepLastCount(e.target.value)}
                   placeholder="e.g. 10"
                 />
-                <span className="field-hint">Keep the newest N non-protected tags per repository.</span>
+                <span className="field-hint">Always keep the newest N non-protected tags per repository.</span>
               </label>
 
               <label className="field">
@@ -392,7 +392,9 @@ export default function RetentionPoliciesPage({ notify }) {
                   onChange={(e) => setMaxAgeDays(e.target.value)}
                   placeholder="e.g. 30"
                 />
-                <span className="field-hint">Delete non-protected tags older than X days.</span>
+                <span className="field-hint">
+                  Delete non-protected tags older than X days. With Keep Last set, the newest N are kept even when older.
+                </span>
               </label>
             </div>
 
