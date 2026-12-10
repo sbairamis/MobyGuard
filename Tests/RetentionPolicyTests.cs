@@ -366,6 +366,34 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Contains("build-c", tags);
     }
 
+    [Fact]
+    public async Task ExecutePolicy_NeverDeletesImagesWithUnknownOrPlaceholderCreationDates()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        _factory.RegistryHandler.SetDemoTagManifest("jib-build", "sha256:f111111111111111111111111111111111111111111111111111111111111111", "1970-01-01T00:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("buildpack", "sha256:f222222222222222222222222222222222222222222222222222222222222222", "1980-01-01T00:00:01Z");
+        _factory.RegistryHandler.SetDemoTagManifest("no-date", "sha256:f333333333333333333333333333333333333333333333333333333333333333", string.Empty);
+        _factory.RegistryHandler.SetDemoTagManifest("fresh", "sha256:f444444444444444444444444444444444444444444444444444444444444444", DaysAgoIso(1));
+        _factory.RegistryHandler.SetDemoTagManifest("stale", "sha256:f555555555555555555555555555555555555555555555555555555555555555", DaysAgoIso(90));
+
+        var maxAge = await CreatePolicyAsync(adminClient, "Max Age Unknown Dates", maxAgeDays: 30, protectedTagPatterns: "v*");
+        var ageReport = await RunPolicyAsync(adminClient, maxAge.Id, dryRun: true);
+        Assert.Equal(["stale"], ageReport.Items.Where(i => i.Action == "WouldDelete").Select(i => i.Tag));
+
+        // Keep Last ranks only dated images; placeholders neither take a slot nor get pushed out of one.
+        var keepLast = await CreatePolicyAsync(adminClient, "Keep Last Unknown Dates", keepLastCount: 1, protectedTagPatterns: "v*");
+        var keepReport = await RunPolicyAsync(adminClient, keepLast.Id, dryRun: false);
+        Assert.Equal(["stale"], keepReport.Items.Where(i => i.Action == "Deleted").Select(i => i.Tag));
+
+        var tags = await GetTagsAsync(adminClient);
+        Assert.Contains("jib-build", tags);
+        Assert.Contains("buildpack", tags);
+        Assert.Contains("no-date", tags);
+        Assert.Contains("fresh", tags);
+        Assert.DoesNotContain("stale", tags);
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

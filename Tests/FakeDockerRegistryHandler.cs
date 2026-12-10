@@ -357,13 +357,14 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             lock (_lock)
             {
                 var found = _customDemoTagMeta.Values.FirstOrDefault(v => string.Equals(v.ConfigDigest, cfgDigest, StringComparison.OrdinalIgnoreCase));
-                if (!string.IsNullOrEmpty(found.CreatedIso))
+                if (found.ConfigDigest is not null)
                 {
+                    // An empty CreatedIso models an image config without a "created" field.
+                    var createdJson = string.IsNullOrEmpty(found.CreatedIso) ? string.Empty : $",\n  \"created\": \"{found.CreatedIso}\"";
                     return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
                         {
                           "architecture": "amd64",
-                          "os": "linux",
-                          "created": "{{found.CreatedIso}}"
+                          "os": "linux"{{createdJson}}
                         }
                         """));
                 }
