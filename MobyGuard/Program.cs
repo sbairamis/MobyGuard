@@ -109,6 +109,7 @@ builder.Services.AddScoped<OutboundWebhookDispatcher>();
 builder.Services.AddScoped<RegistryRepository>();
 builder.Services.AddScoped<RepositoryPermissionRepository>();
 builder.Services.AddScoped<RetentionPolicyRepository>();
+builder.Services.AddSingleton<RetentionRunGate>();
 builder.Services.AddSingleton<RetentionPolicySchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionPolicySchedulerService>());
 builder.Services.AddScoped<TokenRepository>();

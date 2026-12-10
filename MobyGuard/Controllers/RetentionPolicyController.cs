@@ -64,6 +64,7 @@ public class RetentionPolicyController(RetentionPolicyRepository repository) : C
     [HttpPost("{id}/run")]
     [ProducesResponseType(typeof(RetentionExecutionResultDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<RetentionExecutionResultDto>> ExecutePolicy(
