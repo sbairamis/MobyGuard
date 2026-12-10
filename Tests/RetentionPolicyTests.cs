@@ -538,6 +538,46 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.NotNull(probe); // released after the run
     }
 
+    [Fact]
+    public async Task Scheduling_EnablingAPolicyStartsItsClock_AndAFailedRunBacksOff()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", "sha256:dd11111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(30));
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:dd22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(1));
+
+        var save = new SaveRetentionPolicyDto { Name = "Enable Later", RepositoryPattern = "team-a/*", KeepLastCount = 1, ProtectedTagPatterns = "v*", RunIntervalHours = 6, IsEnabled = false };
+        var createRes = await adminClient.PostAsJsonAsync("/api/v1/RetentionPolicy", save, TestContext.Current.CancellationToken);
+        createRes.EnsureSuccessStatusCode();
+        var created = await createRes.Content.ReadFromJsonAsync<RetentionPolicyDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Null(created!.NextRunAt);
+
+        // Backdate creation: enabling an old policy must still wait a full interval.
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+        await db.RetentionPolicies.Where(p => p.Id == created.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.CreatedAt, DateTime.UtcNow.AddDays(-60)), TestContext.Current.CancellationToken);
+
+        save.IsEnabled = true;
+        (await adminClient.PutAsJsonAsync($"/api/v1/RetentionPolicy/{created.Id}", save, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        var enabled = await adminClient.GetFromJsonAsync<RetentionPolicyDto>($"/api/v1/RetentionPolicy/{created.Id}", TestContext.Current.CancellationToken);
+        Assert.InRange(enabled!.NextRunAt!.Value, DateTime.UtcNow.AddHours(5), DateTime.UtcNow.AddHours(7));
+
+        var repo = scope.ServiceProvider.GetRequiredService<MobyGuard.Repos.RetentionPolicyRepository>();
+        Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
+
+        // Due now, but the registry catalog is down: the run fails and is retried later, not every minute.
+        await db.RetentionPolicies.Where(p => p.Id == created.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.NextRunAt, DateTime.UtcNow.AddMinutes(-1)), TestContext.Current.CancellationToken);
+        _factory.RegistryHandler.FailRequests(path => path == "/v2/_catalog");
+        Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
+        _factory.RegistryHandler.ClearFaults();
+
+        var backedOff = await adminClient.GetFromJsonAsync<RetentionPolicyDto>($"/api/v1/RetentionPolicy/{created.Id}", TestContext.Current.CancellationToken);
+        Assert.Null(backedOff!.LastRunAt);
+        Assert.InRange(backedOff.NextRunAt!.Value, DateTime.UtcNow.AddMinutes(10), DateTime.UtcNow.AddMinutes(20));
+        Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(
@@ -618,18 +658,29 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(24, created.RunIntervalHours);
         Assert.NotNull(created.NextRunAt);
 
+        // The first automatic run is one interval after creation, as the UI shows: never right away.
+        Assert.InRange(created.NextRunAt!.Value, DateTime.UtcNow.AddHours(23), DateTime.UtcNow.AddHours(25));
+
         using (var scope = _factory.Services.CreateScope())
         {
             var repo = scope.ServiceProvider.GetRequiredService<MobyGuard.Repos.RetentionPolicyRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
 
-            // First scheduled tick: LastRunAt is null, so policy is due and executes automatically
-            var firstCount = await repo.ExecuteDueScheduledPoliciesAsync();
-            Assert.Equal(1, firstCount);
+            Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
+            Assert.Contains("scheduled-drop", await GetTagsAsync(adminClient));
 
-            // Second immediate tick: LastRunAt was just updated, so policy is not due again for 24h
-            var secondCount = await repo.ExecuteDueScheduledPoliciesAsync();
-            Assert.Equal(0, secondCount);
+            // Once NextRunAt has passed, the next tick runs the policy and schedules the following run.
+            await db.RetentionPolicies
+                .Where(p => p.Id == created.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(p => p.NextRunAt, DateTime.UtcNow.AddMinutes(-1)), TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, await repo.ExecuteDueScheduledPoliciesAsync());
+            Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
         }
+
+        var afterRun = await adminClient.GetFromJsonAsync<RetentionPolicyDto>($"/api/v1/RetentionPolicy/{created.Id}", TestContext.Current.CancellationToken);
+        Assert.NotNull(afterRun?.LastRunAt);
+        Assert.InRange(afterRun.NextRunAt!.Value, afterRun.LastRunAt.Value.AddHours(24).AddSeconds(-1), afterRun.LastRunAt.Value.AddHours(24).AddSeconds(1));
 
         var tagsAfterScheduledRun = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(
             "/api/v1/Registry/tags?repositoryName=team-a/demo-app&refresh=true",

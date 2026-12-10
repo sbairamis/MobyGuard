@@ -156,6 +156,9 @@ namespace MobyGuard.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<DateTime?>("NextRunAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ProtectedTagPatterns")
                         .IsRequired()
                         .HasMaxLength(500)

@@ -30,6 +30,13 @@ public class RetentionPolicy
 
     public DateTime? LastRunAt { get; set; }
 
+    /// <summary>
+    /// When the scheduler runs this policy next; null when it is disabled or manual-only. Set one interval ahead
+    /// on creation, on enabling or rescheduling, and after every live run, so a new policy never deletes before
+    /// the time the UI shows.
+    /// </summary>
+    public DateTime? NextRunAt { get; set; }
+
     public int LastDeletedTagsCount { get; set; }
 
     [Required]

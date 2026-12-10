@@ -92,6 +92,7 @@ public class RetentionPolicyRepository(
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };
+            entity.NextRunAt = ComputeNextRunAt(entity, entity.CreatedAt);
 
             context.RetentionPolicies.Add(entity);
 
@@ -142,6 +143,12 @@ public class RetentionPolicyRepository(
                 ("intervalHours", entity.RunIntervalHours, dto.RunIntervalHours),
                 ("enabled", entity.IsEnabled, dto.IsEnabled));
 
+            // Enabling, rescheduling or making a policy scheduled restarts its clock: the first automatic run is
+            // one interval from now, never immediately.
+            var scheduleChanged = entity.IsEnabled != dto.IsEnabled
+                                  || entity.RunIntervalHours != dto.RunIntervalHours
+                                  || entity.NextRunAt is null;
+
             entity.Name = normalizedName;
             entity.RepositoryPattern = normalizedPattern;
             entity.KeepLastCount = dto.KeepLastCount;
@@ -150,6 +157,10 @@ public class RetentionPolicyRepository(
             entity.IsEnabled = dto.IsEnabled;
             entity.RunIntervalHours = dto.RunIntervalHours;
             entity.UpdatedAt = DateTime.UtcNow;
+            if (scheduleChanged)
+            {
+                entity.NextRunAt = ComputeNextRunAt(entity, entity.UpdatedAt);
+            }
 
             if (changeDetails.Length > 0)
             {
@@ -402,6 +413,7 @@ public class RetentionPolicyRepository(
             if (!dryRun)
             {
                 policy.LastRunAt = nowUtc;
+                policy.NextRunAt = ComputeNextRunAt(policy, nowUtc);
                 policy.LastDeletedTagsCount = executionResult.DeletedTagsCount;
                 policy.UpdatedAt = nowUtc;
 
@@ -553,20 +565,42 @@ public class RetentionPolicyRepository(
         return null;
     }
 
+    /// <summary>A scheduled run that fails (registry down, for example) is retried after this delay.</summary>
+    internal static readonly TimeSpan ScheduledRunRetryDelay = TimeSpan.FromMinutes(15);
+
+    internal static DateTime? ComputeNextRunAt(RetentionPolicy policy, DateTime fromUtc)
+        => policy.IsEnabled && policy.RunIntervalHours is >= 1
+            ? fromUtc.AddHours(policy.RunIntervalHours.Value)
+            : null;
+
     public async Task<int> ExecuteDueScheduledPoliciesAsync()
     {
         var nowUtc = DateTime.UtcNow;
-        var scheduledPolicies = await context.RetentionPolicies
+
+        // A scheduled policy without a NextRunAt (written by an older version) gets one interval from now
+        // instead of running immediately.
+        var unscheduled = await context.RetentionPolicies
+            .Where(p => p.IsEnabled && p.RunIntervalHours != null && p.RunIntervalHours >= 1 && p.NextRunAt == null)
+            .ToListAsync();
+        foreach (var policy in unscheduled)
+        {
+            policy.NextRunAt = ComputeNextRunAt(policy, nowUtc);
+        }
+
+        if (unscheduled.Count > 0)
+        {
+            await context.SaveChangesAsync();
+        }
+
+        var duePolicyIds = await context.RetentionPolicies
             .AsNoTracking()
-            .Where(p => p.IsEnabled && p.RunIntervalHours != null && p.RunIntervalHours >= 1)
-            .OrderBy(p => p.Id)
+            .Where(p => p.IsEnabled && p.RunIntervalHours != null && p.RunIntervalHours >= 1 && p.NextRunAt != null && p.NextRunAt <= nowUtc)
+            .OrderBy(p => p.NextRunAt)
+            .ThenBy(p => p.Id)
+            .Select(p => p.Id)
             .ToListAsync();
 
-        var duePolicies = scheduledPolicies
-            .Where(p => p.LastRunAt == null || p.LastRunAt.Value.AddHours(p.RunIntervalHours!.Value) <= nowUtc)
-            .ToList();
-
-        if (duePolicies.Count == 0)
+        if (duePolicyIds.Count == 0)
         {
             return 0;
         }
@@ -582,12 +616,28 @@ public class RetentionPolicyRepository(
         }
 
         var executedCount = 0;
-        foreach (var policy in duePolicies)
+        foreach (var policyId in duePolicyIds)
         {
-            var res = await ExecutePolicy(policy.Id, dryRun: false, callerId: adminCaller.Id, clientAddress: null);
+            var res = await ExecutePolicy(policyId, dryRun: false, callerId: adminCaller.Id, clientAddress: null);
             if (res.Status == RepositoryStatus.Success)
             {
                 executedCount++;
+                continue;
+            }
+
+            // Another live run holds the gate: try again on the next tick. Any other failure backs off so an
+            // unreachable registry is not polled every minute.
+            if (res.Status != RepositoryStatus.Conflict)
+            {
+                var policy = await context.RetentionPolicies.FindAsync(policyId);
+                if (policy is not null)
+                {
+                    policy.NextRunAt = DateTime.UtcNow.Add(ScheduledRunRetryDelay);
+                    await context.SaveChangesAsync();
+                    logger.LogWarning(
+                        "Scheduled retention policy '{Policy}' failed ({Status}); retrying at {NextRunAt:u}.",
+                        policy.Name, res.Status, policy.NextRunAt);
+                }
             }
         }
 
@@ -638,9 +688,7 @@ public class RetentionPolicyRepository(
         IsEnabled = p.IsEnabled,
         RunIntervalHours = p.RunIntervalHours,
         LastRunAt = p.LastRunAt,
-        NextRunAt = p.IsEnabled && p.RunIntervalHours.HasValue
-            ? (p.LastRunAt ?? p.CreatedAt).AddHours(p.RunIntervalHours.Value)
-            : null,
+        NextRunAt = p.NextRunAt,
         LastDeletedTagsCount = p.LastDeletedTagsCount,
         CreatedAt = p.CreatedAt,
         UpdatedAt = p.UpdatedAt
@@ -657,9 +705,7 @@ public class RetentionPolicyRepository(
         IsEnabled = p.IsEnabled,
         RunIntervalHours = p.RunIntervalHours,
         LastRunAt = p.LastRunAt,
-        NextRunAt = p.IsEnabled && p.RunIntervalHours.HasValue
-            ? (p.LastRunAt ?? p.CreatedAt).AddHours(p.RunIntervalHours.Value)
-            : null,
+        NextRunAt = p.NextRunAt,
         LastDeletedTagsCount = p.LastDeletedTagsCount,
         CreatedAt = p.CreatedAt,
         UpdatedAt = p.UpdatedAt

@@ -273,6 +273,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     </td>
                     <td>
                       {p.runIntervalHours ? (
+                        <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
                         <span className="badge purple">
                           {p.runIntervalHours === 1
                             ? 'Hourly'
@@ -284,6 +285,10 @@ export default function RetentionPoliciesPage({ notify }) {
                                   ? 'Monthly'
                                   : `Every ${p.runIntervalHours}h`}
                         </span>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {p.isEnabled && p.nextRunAt ? `Next: ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
+                        </span>
+                        </div>
                       ) : (
                         <span className="muted">Manual Only</span>
                       )}
