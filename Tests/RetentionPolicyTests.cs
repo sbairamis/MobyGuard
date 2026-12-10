@@ -247,6 +247,133 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
+    public async Task ExecutePolicy_WhenAProtectedTagCannotBeRead_LeavesTheRepositoryUntouched()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // v1.0.0 is protected and shares DemoDigest with the old build-shared tag. If v1.0.0 cannot be read,
+        // the shared-digest guard does not know about it; deleting build-shared's digest would also delete v1.0.0.
+        _factory.RegistryHandler.SetDemoTagManifest("build-shared", FakeDockerRegistryHandler.DemoDigest, "2026-11-01T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:d111111111111111111111111111111111111111111111111111111111111111", "2026-11-14T10:00:00Z");
+        _factory.RegistryHandler.FailRequests(path => path == "/v2/team-a/demo-app/manifests/v1.0.0", HttpMethod.Get);
+
+        var policy = await CreatePolicyAsync(adminClient, "Fail Closed Manifest", keepLastCount: 1, protectedTagPatterns: "v*");
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(1, report.SkippedRepositoriesCount);
+        Assert.Equal(0, report.DeletedTagsCount);
+        Assert.Equal(0, report.DeletedDigestsCount);
+        var error = Assert.Single(report.Items, i => i.Action == "Error");
+        Assert.Equal("v1.0.0", error.Tag);
+
+        _factory.RegistryHandler.ClearFaults();
+        var tags = await GetTagsAsync(adminClient);
+        Assert.Contains("v1.0.0", tags);
+        Assert.Contains("build-shared", tags);
+        Assert.Contains("build-new", tags);
+    }
+
+    [Fact]
+    public async Task ExecutePolicy_WhenAnImageConfigCannotBeRead_DoesNotTreatTheImageAsOldest()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // A failed config fetch used to leave CreatedAt empty, which sorted the newest image last and deleted it.
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:d222222222222222222222222222222222222222222222222222222222222222", "2026-11-14T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", "sha256:d333333333333333333333333333333333333333333333333333333333333333", "2026-11-01T10:00:00Z");
+        var newConfigPath = $"/v2/team-a/demo-app/blobs/{_factory.RegistryHandler.GetConfigDigest("build-new")}";
+        _factory.RegistryHandler.FailRequests(path => path == newConfigPath);
+
+        var policy = await CreatePolicyAsync(adminClient, "Fail Closed Config", keepLastCount: 1, protectedTagPatterns: "v*");
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(1, report.SkippedRepositoriesCount);
+        Assert.Equal(0, report.DeletedTagsCount);
+        Assert.Contains(report.Items, i => i.Action == "Error" && i.Tag == "build-new");
+
+        _factory.RegistryHandler.ClearFaults();
+        var tags = await GetTagsAsync(adminClient);
+        Assert.Contains("build-new", tags);
+        Assert.Contains("build-old", tags);
+    }
+
+    [Fact]
+    public async Task ExecutePolicy_ReportsTagListingAndDeleteFailures_InsteadOfHidingThem()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        const string doomedDigest = "sha256:d444444444444444444444444444444444444444444444444444444444444444";
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:d555555555555555555555555555555555555555555555555555555555555555", "2026-11-14T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", doomedDigest, "2026-11-01T10:00:00Z");
+        var policy = await CreatePolicyAsync(adminClient, "Report Failures", keepLastCount: 1, protectedTagPatterns: "v*");
+
+        _factory.RegistryHandler.FailRequests(path => path == "/v2/team-a/demo-app/tags/list");
+        var listingReport = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(1, listingReport.SkippedRepositoriesCount);
+        Assert.Contains(listingReport.Items, i => i.Action == "Error" && i.Repository == "team-a/demo-app" && i.Tag == string.Empty);
+        _factory.RegistryHandler.ClearFaults();
+
+        _factory.RegistryHandler.FailRequests(path => path.EndsWith($"/manifests/{doomedDigest}"), HttpMethod.Delete);
+        var deleteReport = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(0, deleteReport.SkippedRepositoriesCount);
+        Assert.Equal(1, deleteReport.FailedDeletionsCount);
+        Assert.Equal(0, deleteReport.DeletedTagsCount);
+        Assert.Contains(deleteReport.Items, i => i.Action == "Error" && i.Tag == "build-old");
+        _factory.RegistryHandler.ClearFaults();
+
+        Assert.Contains("build-old", await GetTagsAsync(adminClient));
+    }
+
+    private static async Task<RetentionPolicyDto> CreatePolicyAsync(
+        HttpClient client,
+        string name,
+        int? keepLastCount = null,
+        int? maxAgeDays = null,
+        string protectedTagPatterns = "",
+        string repositoryPattern = "team-a/*",
+        int? runIntervalHours = null)
+    {
+        var res = await client.PostAsJsonAsync(
+            "/api/v1/RetentionPolicy",
+            new SaveRetentionPolicyDto
+            {
+                Name = name,
+                RepositoryPattern = repositoryPattern,
+                KeepLastCount = keepLastCount,
+                MaxAgeDays = maxAgeDays,
+                ProtectedTagPatterns = protectedTagPatterns,
+                RunIntervalHours = runIntervalHours,
+                IsEnabled = true
+            },
+            TestContext.Current.CancellationToken);
+        res.EnsureSuccessStatusCode();
+        var policy = await res.Content.ReadFromJsonAsync<RetentionPolicyDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(policy);
+        return policy;
+    }
+
+    private static async Task<RetentionExecutionResultDto> RunPolicyAsync(HttpClient client, int policyId, bool dryRun)
+    {
+        var res = await client.PostAsync(
+            $"/api/v1/RetentionPolicy/{policyId}/run?dryRun={(dryRun ? "true" : "false")}",
+            null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var report = await res.Content.ReadFromJsonAsync<RetentionExecutionResultDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(report);
+        return report;
+    }
+
+    private static async Task<List<string>> GetTagsAsync(HttpClient client, string repository = "team-a/demo-app")
+    {
+        var tags = await client.GetFromJsonAsync<RegistryRepositoryTagsDto>(
+            $"/api/v1/Registry/tags?repositoryName={repository}&refresh=true",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(tags);
+        return tags.Tags;
+    }
+
+    [Fact]
     public async Task ScheduledExecution_AutomaticallyRunsDuePolicies_AndSkipsRecentlyRunPolicies()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
