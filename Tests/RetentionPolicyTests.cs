@@ -461,6 +461,35 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Contains("prod-2026", await GetTagsAsync(adminClient));
     }
 
+    [Fact]
+    public async Task ExecutePolicy_FetchesEachImageConfigOnce_HoweverManyTagsShareIt()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        const string imageA = "sha256:ab11111111111111111111111111111111111111111111111111111111111111";
+        const string imageB = "sha256:ab22222222222222222222222222222222222222222222222222222222222222";
+        foreach (var tag in new[] { "a-1", "a-2", "a-3" })
+        {
+            _factory.RegistryHandler.SetDemoTagManifest(tag, imageA, DaysAgoIso(2));
+        }
+
+        foreach (var tag in new[] { "b-1", "b-2", "b-3" })
+        {
+            _factory.RegistryHandler.SetDemoTagManifest(tag, imageB, DaysAgoIso(5));
+        }
+
+        var policy = await CreatePolicyAsync(adminClient, "Request Budget", keepLastCount: 5, protectedTagPatterns: "v*");
+        _factory.RegistryHandler.RequestLog.Clear();
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+
+        Assert.Equal(7, report.EvaluatedTagsCount);
+        var manifestGets = _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/manifests/"));
+        var blobGets = _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/blobs/"));
+        Assert.Equal(7, manifestGets); // one per tag
+        Assert.Equal(3, blobGets); // one config per image: DemoDigest (v1.0.0), imageA, imageB
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

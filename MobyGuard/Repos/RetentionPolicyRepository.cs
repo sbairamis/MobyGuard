@@ -247,45 +247,28 @@ public class RetentionPolicyRepository(
 
             foreach (var repo in matchingRepos)
             {
-                var tagsResult = await registryRepository.GetTags(repo.Name, callerId, forceRefresh: true);
-                if (tagsResult.Status != RepositoryStatus.Success || tagsResult.Data is null)
+                var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo.Name);
+                if (scan.ListingProblem is not null)
                 {
                     executionResult.SkippedRepositoriesCount++;
                     executionResult.Items.Add(new RetentionTagActionDto
                     {
                         Repository = repo.Name,
                         Action = ActionError,
-                        Reason = $"Could not list tags ({tagsResult.Status}); repository skipped"
+                        Reason = $"{scan.ListingProblem}; repository skipped"
                     });
                     continue;
                 }
 
-                if (tagsResult.Data.Tags.Count == 0)
+                if (scan.Tags.Count == 0 && scan.UnreadableTags.Count == 0)
                 {
                     continue;
                 }
 
-                var tagSnapshots = new List<(string Tag, string Digest, DateTime? CreatedAt, string? MatchedProtectedPattern)>();
-                var unreadableTags = new List<(string Tag, string Problem)>();
-
-                foreach (var tag in tagsResult.Data.Tags)
-                {
-                    var manifestRes = await registryRepository.GetManifest(repo.Name, tag, callerId);
-                    if (manifestRes.Status != RepositoryStatus.Success || manifestRes.Data is null || string.IsNullOrWhiteSpace(manifestRes.Data.Digest))
-                    {
-                        unreadableTags.Add((tag, $"Could not read manifest ({manifestRes.Status})"));
-                        continue;
-                    }
-
-                    if (manifestRes.Data.MetadataIncomplete)
-                    {
-                        unreadableTags.Add((tag, "Could not read image config, so its creation date is unknown"));
-                        continue;
-                    }
-
-                    var matchedProtected = FindMatchingProtectedPattern(tag, protectedPatterns);
-                    tagSnapshots.Add((tag, manifestRes.Data.Digest, manifestRes.Data.CreatedAt, matchedProtected));
-                }
+                var unreadableTags = scan.UnreadableTags;
+                var tagSnapshots = scan.Tags
+                    .Select(t => (t.Tag, t.Digest, t.CreatedAt, MatchedProtectedPattern: FindMatchingProtectedPattern(t.Tag, protectedPatterns)))
+                    .ToList();
 
                 // Fail closed: deleting a manifest removes every tag that points at it, so a tag we could not read
                 // might be a protected or newest tag sharing a digest with a deletion candidate, or might itself be

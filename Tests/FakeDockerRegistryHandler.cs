@@ -25,6 +25,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
     private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
 
     public int CatalogRequestCount { get; private set; }
+    public List<string> RequestLog { get; } = [];
     public int TagsRequestCount { get; private set; }
     public List<string> CapturedTokenSubjects { get; } = [];
 
@@ -38,6 +39,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             CatalogRequestCount = 0;
             TagsRequestCount = 0;
             CapturedTokenSubjects.Clear();
+            RequestLog.Clear();
             _faults.Clear();
         }
     }
@@ -101,6 +103,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
         lock (_lock)
         {
+            RequestLog.Add($"{request.Method} {path}");
             if (_faults.Any(f => (f.Method is null || f.Method == request.Method) && f.PathMatches(path)))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
