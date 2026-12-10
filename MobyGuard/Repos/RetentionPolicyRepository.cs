@@ -327,11 +327,30 @@ public class RetentionPolicyRepository(
                     });
                 }
 
-                // 2. Evaluate non-protected tags ordered newest-first
+                // 2. Keep tags whose age is unknown. Without a real creation date there is no basis for ranking
+                //    or ageing them, and reproducible builds (Jib, ko, Bazel, Nix, Buildpacks) stamp every image
+                //    with 1970/1980, which would otherwise make the newest release look decades old.
+                foreach (var snap in tagSnapshots.Where(s => s.MatchedProtectedPattern is null && !HasRealCreationDate(s.CreatedAt)))
+                {
+                    keptDigests.Add(snap.Digest);
+                    executionResult.Items.Add(new RetentionTagActionDto
+                    {
+                        Repository = repo.Name,
+                        Tag = snap.Tag,
+                        Digest = snap.Digest,
+                        CreatedAt = snap.CreatedAt,
+                        Action = "Kept",
+                        Reason = snap.CreatedAt is null
+                            ? "Image has no creation date; never deleted automatically"
+                            : $"Placeholder creation date {snap.CreatedAt.Value:yyyy-MM-dd} (reproducible build); never deleted automatically"
+                    });
+                }
+
+                // 3. Evaluate the remaining non-protected tags ordered newest-first
                 var nonProtected = tagSnapshots
-                    .Where(s => s.MatchedProtectedPattern is null)
-                    .OrderByDescending(s => s.CreatedAt ?? DateTime.MinValue)
-                    .ThenByDescending(s => s.Tag, StringComparer.OrdinalIgnoreCase)
+                    .Where(s => s.MatchedProtectedPattern is null && HasRealCreationDate(s.CreatedAt))
+                    .OrderByDescending(s => s.CreatedAt!.Value)
+                    .ThenByDescending(s => s.Tag, StringComparer.Ordinal)
                     .ToList();
 
                 for (var index = 0; index < nonProtected.Count; index++)
@@ -358,7 +377,7 @@ public class RetentionPolicyRepository(
                     }
                 }
 
-                // 3. Process candidate removals with shared-digest protection
+                // 4. Process candidate removals with shared-digest protection
                 var deletedDigestsInRepo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var candidate in candidateRemovals)
@@ -477,6 +496,15 @@ public class RetentionPolicyRepository(
             return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
+
+    /// <summary>
+    /// Creation dates before this are placeholders (the Unix epoch, or 1980 for zip-compatible tooling such as
+    /// Buildpacks) rather than real build times; container images did not exist then.
+    /// </summary>
+    internal static readonly DateTime PlaceholderCreationDateCutoff = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    internal static bool HasRealCreationDate(DateTime? createdAt)
+        => createdAt.HasValue && createdAt.Value >= PlaceholderCreationDateCutoff;
 
     /// <summary>
     /// Decides whether the tag at <paramref name="newestFirstIndex"/> (0 = newest non-protected tag) expires.

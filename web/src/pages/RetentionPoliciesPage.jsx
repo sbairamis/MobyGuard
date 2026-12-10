@@ -397,6 +397,10 @@ export default function RetentionPoliciesPage({ notify }) {
                 </span>
               </label>
             </div>
+            <span className="field-hint">
+              Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
+              written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+            </span>
 
             <label className="field">
               Protected Tag Patterns (Comma-Separated)

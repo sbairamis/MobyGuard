@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -930,11 +931,16 @@ public partial class RegistryRepository(
                 dto.Os = osProp.GetString() ?? string.Empty;
             }
 
+            // OCI configs use RFC 3339; parse culture-independently and treat a missing offset as UTC.
             if (root.TryGetProperty("created", out var createdProp)
                 && createdProp.ValueKind == JsonValueKind.String
-                && DateTime.TryParse(createdProp.GetString(), out var createdAt))
+                && DateTimeOffset.TryParse(
+                    createdProp.GetString(),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,
+                    out var createdAt))
             {
-                dto.CreatedAt = createdAt.ToUniversalTime();
+                dto.CreatedAt = createdAt.UtcDateTime;
             }
 
             if (root.TryGetProperty("config", out var cfg) && cfg.ValueKind == JsonValueKind.Object)
