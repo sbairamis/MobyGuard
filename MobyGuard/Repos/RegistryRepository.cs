@@ -82,90 +82,13 @@ public partial class RegistryRepository(
                 return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
             }
 
-            if (forceRefresh)
+            var catalog = await LoadCatalogAsync(forceRefresh);
+            if (catalog.Status != RepositoryStatus.Success || catalog.Data is null)
             {
-                cache.Remove(CatalogCacheKey);
+                return Result<List<RegistryRepositoryDto>>.Failure(catalog.Status, catalog.ResponseMessage);
             }
 
-            if (!cache.TryGetValue(CatalogCacheKey, out IReadOnlyList<string>? allRepoNames) || allRepoNames is null)
-            {
-                await CatalogLock.WaitAsync();
-                try
-                {
-                    if (forceRefresh || !cache.TryGetValue(CatalogCacheKey, out allRepoNames) || allRepoNames is null)
-                    {
-                        using var client = CreateRegistryClient([
-                            new RegistryAccessEntryDto
-                            {
-                                Type = "registry",
-                                Name = "catalog",
-                                Actions = ["*"]
-                            }
-                        ]);
-
-                        var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        string? nextUrl = "/v2/_catalog?n=100";
-                        const int maxPages = 1000;
-                        var pagesFetched = 0;
-
-                        while (!string.IsNullOrEmpty(nextUrl) && pagesFetched < maxPages)
-                        {
-                            pagesFetched++;
-                            using var response = await client.GetAsync(nextUrl);
-
-                            if (!response.IsSuccessStatusCode)
-                            {
-                                logger.LogWarning("Upstream Docker Registry returned {StatusCode} on {Url}", response.StatusCode, nextUrl);
-                                return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-                            }
-
-                            await using var stream = await response.Content.ReadAsStreamAsync();
-                            using var doc = await JsonDocument.ParseAsync(stream);
-
-                            var pageCount = 0;
-                            string? lastRepoInPage = null;
-
-                            if (doc.RootElement.TryGetProperty("repositories", out var reposElement)
-                                && reposElement.ValueKind == JsonValueKind.Array)
-                            {
-                                foreach (var item in reposElement.EnumerateArray())
-                                {
-                                    var repoName = item.GetString();
-                                    if (string.IsNullOrWhiteSpace(repoName))
-                                    {
-                                        continue;
-                                    }
-
-                                    fetchedRepos.Add(repoName);
-                                    lastRepoInPage = repoName;
-                                    pageCount++;
-                                }
-                            }
-
-                            var linkNext = ExtractNextLink(response.Headers);
-                            if (!string.IsNullOrEmpty(linkNext))
-                            {
-                                nextUrl = linkNext;
-                            }
-                            else if (pageCount >= 100 && !string.IsNullOrEmpty(lastRepoInPage))
-                            {
-                                nextUrl = $"/v2/_catalog?n=100&last={Uri.EscapeDataString(lastRepoInPage)}";
-                            }
-                            else
-                            {
-                                nextUrl = null;
-                            }
-                        }
-
-                        allRepoNames = fetchedRepos.ToList();
-                        cache.Set(CatalogCacheKey, allRepoNames, CatalogCacheDuration);
-                    }
-                }
-                finally
-                {
-                    CatalogLock.Release();
-                }
-            }
+            var allRepoNames = catalog.Data;
 
             var searchFilter = search?.Trim();
             var repositories = new List<RegistryRepositoryDto>();
@@ -204,6 +127,114 @@ public partial class RegistryRepository(
         {
             logger.LogError(ex, "An unexpected error occurred while listing registry repositories for user {CallerId}", callerId);
             return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    /// <summary>Every repository in the registry catalog (unfiltered), cached briefly.</summary>
+    private async Task<Result<IReadOnlyList<string>>> LoadCatalogAsync(bool forceRefresh)
+    {
+        if (forceRefresh)
+        {
+            cache.Remove(CatalogCacheKey);
+        }
+
+        if (!cache.TryGetValue(CatalogCacheKey, out IReadOnlyList<string>? allRepoNames) || allRepoNames is null)
+        {
+            await CatalogLock.WaitAsync();
+            try
+            {
+                if (forceRefresh || !cache.TryGetValue(CatalogCacheKey, out allRepoNames) || allRepoNames is null)
+                {
+                    using var client = CreateRegistryClient([
+                        new RegistryAccessEntryDto
+                        {
+                            Type = "registry",
+                            Name = "catalog",
+                            Actions = ["*"]
+                        }
+                    ]);
+
+                    var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    string? nextUrl = "/v2/_catalog?n=100";
+                    const int maxPages = 1000;
+                    var pagesFetched = 0;
+
+                    while (!string.IsNullOrEmpty(nextUrl) && pagesFetched < maxPages)
+                    {
+                        pagesFetched++;
+                        using var response = await client.GetAsync(nextUrl);
+
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            logger.LogWarning("Upstream Docker Registry returned {StatusCode} on {Url}", response.StatusCode, nextUrl);
+                            return Result<IReadOnlyList<string>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+                        }
+
+                        await using var stream = await response.Content.ReadAsStreamAsync();
+                        using var doc = await JsonDocument.ParseAsync(stream);
+
+                        var pageCount = 0;
+                        string? lastRepoInPage = null;
+
+                        if (doc.RootElement.TryGetProperty("repositories", out var reposElement)
+                            && reposElement.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in reposElement.EnumerateArray())
+                            {
+                                var repoName = item.GetString();
+                                if (string.IsNullOrWhiteSpace(repoName))
+                                {
+                                    continue;
+                                }
+
+                                fetchedRepos.Add(repoName);
+                                lastRepoInPage = repoName;
+                                pageCount++;
+                            }
+                        }
+
+                        var linkNext = ExtractNextLink(response.Headers);
+                        if (!string.IsNullOrEmpty(linkNext))
+                        {
+                            nextUrl = linkNext;
+                        }
+                        else if (pageCount >= 100 && !string.IsNullOrEmpty(lastRepoInPage))
+                        {
+                            nextUrl = $"/v2/_catalog?n=100&last={Uri.EscapeDataString(lastRepoInPage)}";
+                        }
+                        else
+                        {
+                            nextUrl = null;
+                        }
+                    }
+
+                    allRepoNames = fetchedRepos.ToList();
+                    cache.Set(CatalogCacheKey, allRepoNames, CatalogCacheDuration);
+                }
+            }
+            finally
+            {
+                CatalogLock.Release();
+            }
+        }
+
+        return Result<IReadOnlyList<string>>.Success(allRepoNames);
+    }
+
+    /// <summary>
+    /// The whole catalog for retention, freshly fetched. Retention is run by admins or by the scheduler as
+    /// "system", so it is not filtered by any user's permissions.
+    /// </summary>
+    internal async Task<Result<IReadOnlyList<string>>> GetCatalogForRetentionAsync()
+    {
+        try
+        {
+            return await LoadCatalogAsync(forceRefresh: true);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex, "Unable to reach upstream Docker Registry at {RegistryUrl}", _options.RegistryUrl);
+            return Result<IReadOnlyList<string>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
     }
 
@@ -459,67 +490,7 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.Forbidden, ResponseMessages.RegistryRepositoryAccessDenied);
             }
 
-            using var client = CreateRegistryClient([
-                new RegistryAccessEntryDto
-                {
-                    Type = "repository",
-                    Name = repoName,
-                    Actions = ["pull", "delete"]
-                }
-            ]);
-
-            var digest = refTrimmed;
-
-            if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-            {
-                using var headReq = new HttpRequestMessage(HttpMethod.Head, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(refTrimmed)}");
-                foreach (var accept in ManifestAcceptHeaders)
-                {
-                    headReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-                }
-
-                using var headRes = await client.SendAsync(headReq);
-                if (headRes.StatusCode == HttpStatusCode.NotFound)
-                {
-                    return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
-                }
-
-                if (!headRes.IsSuccessStatusCode
-                    || !headRes.Headers.TryGetValues("Docker-Content-Digest", out var digestValues)
-                    || string.IsNullOrWhiteSpace(digestValues.FirstOrDefault()))
-                {
-                    return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-                }
-
-                digest = digestValues.First();
-            }
-
-            using var deleteRes = await client.DeleteAsync($"/v2/{repoName}/manifests/{Uri.EscapeDataString(digest)}");
-
-            if (deleteRes.StatusCode == HttpStatusCode.NotFound)
-            {
-                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
-            }
-
-            if (!deleteRes.IsSuccessStatusCode)
-            {
-                return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-            }
-
-            InvalidateRepositoryCache(repoName);
-
-            audit.Record(
-                AuditLogEnums.Description.Manifest_Deleted,
-                repository: $"{repoName}:{refTrimmed}",
-                actions: "delete",
-                actor: new AuditActor(user.Id, user.Username),
-                clientAddress: clientAddress);
-
-            await context.SaveChangesAsync();
-
-            await webhookDispatcher.DispatchEventAsync("delete", user.Username, repoName, refTrimmed);
-
-            return Result.Success();
+            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress);
         }
         catch (HttpRequestException ex)
         {
@@ -531,6 +502,99 @@ public partial class RegistryRepository(
             logger.LogError(ex, "An unexpected error occurred while deleting manifest {Repository}:{Reference}", repository, reference);
             return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
+    }
+
+    /// <summary>
+    /// Deletes an image by digest on behalf of retention, attributed to <paramref name="actor"/>: the admin who
+    /// started the run, or "system" for scheduled runs. Callers are authorised already.
+    /// </summary>
+    internal async Task<Result> DeleteManifestForRetentionAsync(string repository, string digest, AuditActor actor, IPAddress? clientAddress)
+    {
+        try
+        {
+            var repoName = repository.Trim().Trim('/');
+            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName) || !IsValidDigest(digest))
+            {
+                return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
+            }
+
+            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while deleting manifest {Repository}@{Digest}", repository, digest);
+            return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "An unexpected error occurred while deleting manifest {Repository}@{Digest}", repository, digest);
+            return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress)
+    {
+        using var client = CreateRegistryClient([
+            new RegistryAccessEntryDto
+            {
+                Type = "repository",
+                Name = repoName,
+                Actions = ["pull", "delete"]
+            }
+        ]);
+
+        var digest = refTrimmed;
+
+        if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            using var headReq = new HttpRequestMessage(HttpMethod.Head, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(refTrimmed)}");
+            foreach (var accept in ManifestAcceptHeaders)
+            {
+                headReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+            }
+
+            using var headRes = await client.SendAsync(headReq);
+            if (headRes.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
+            }
+
+            if (!headRes.IsSuccessStatusCode
+                || !headRes.Headers.TryGetValues("Docker-Content-Digest", out var digestValues)
+                || string.IsNullOrWhiteSpace(digestValues.FirstOrDefault()))
+            {
+                return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+            }
+
+            digest = digestValues.First();
+        }
+
+        using var deleteRes = await client.DeleteAsync($"/v2/{repoName}/manifests/{Uri.EscapeDataString(digest)}");
+
+        if (deleteRes.StatusCode == HttpStatusCode.NotFound)
+        {
+            return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
+        }
+
+        if (!deleteRes.IsSuccessStatusCode)
+        {
+            return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+
+        InvalidateRepositoryCache(repoName);
+
+        audit.Record(
+            AuditLogEnums.Description.Manifest_Deleted,
+            repository: $"{repoName}:{refTrimmed}",
+            actions: "delete",
+            actor: actor,
+            clientAddress: clientAddress);
+
+        await context.SaveChangesAsync();
+
+        await webhookDispatcher.DispatchEventAsync("delete", actor.Username, repoName, refTrimmed);
+
+        return Result.Success();
     }
 
     public async Task<Result<RegistryWebhookResultDto>> ProcessWebhookEvents(
