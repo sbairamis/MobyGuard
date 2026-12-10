@@ -211,10 +211,36 @@ public class RetentionPolicyRepository(
         }
     }
 
+    private static readonly AuditActor ScheduledRunActor = new(null, AuditService.SystemActor);
+
     public async Task<Result<RetentionExecutionResultDto>> ExecutePolicy(
         int id,
         bool dryRun,
         int callerId,
+        IPAddress? clientAddress)
+    {
+        try
+        {
+            var caller = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);
+            if (caller is null)
+            {
+                return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
+            }
+
+            return await ExecutePolicy(id, dryRun, new AuditActor(caller.Id, caller.Username), clientAddress);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "An unexpected error occurred while executing retention policy {Id}.", id);
+            return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    /// <summary>Runs a policy on behalf of <paramref name="actor"/>, who is recorded on every audit row and webhook.</summary>
+    internal async Task<Result<RetentionExecutionResultDto>> ExecutePolicy(
+        int id,
+        bool dryRun,
+        AuditActor actor,
         IPAddress? clientAddress)
     {
         // Dry runs only read, so they may overlap; live runs take the gate for their whole duration.
@@ -232,25 +258,19 @@ public class RetentionPolicyRepository(
                 return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
             }
 
-            var caller = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);
-            if (caller is null)
-            {
-                return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
-            }
-
-            var reposResult = await registryRepository.GetRepositories(callerId, forceRefresh: true);
-            if (reposResult.Status != RepositoryStatus.Success || reposResult.Data is null)
+            var catalog = await registryRepository.GetCatalogForRetentionAsync();
+            if (catalog.Status != RepositoryStatus.Success || catalog.Data is null)
             {
                 return Result<RetentionExecutionResultDto>.Failure(
-                    reposResult.Status,
-                    !string.IsNullOrEmpty(reposResult.ResponseMessage)
-                        ? reposResult.ResponseMessage
+                    catalog.Status,
+                    !string.IsNullOrEmpty(catalog.ResponseMessage)
+                        ? catalog.ResponseMessage
                         : ResponseMessages.RegistryUpstreamError);
             }
 
-            var matchingRepos = reposResult.Data
-                .Where(r => RepositoryPermissionRepository.PatternMatchesRepository(policy.RepositoryPattern, r.Name))
-                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            var matchingRepos = catalog.Data
+                .Where(name => RepositoryPermissionRepository.PatternMatchesRepository(policy.RepositoryPattern, name))
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var protectedPatterns = ParseProtectedPatterns(policy.ProtectedTagPatterns);
@@ -266,13 +286,13 @@ public class RetentionPolicyRepository(
 
             foreach (var repo in matchingRepos)
             {
-                var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo.Name);
+                var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo);
                 if (scan.ListingProblem is not null)
                 {
                     executionResult.SkippedRepositoriesCount++;
                     executionResult.Items.Add(new RetentionTagActionDto
                     {
-                        Repository = repo.Name,
+                        Repository = repo,
                         Action = ActionError,
                         Reason = $"{scan.ListingProblem}; repository skipped"
                     });
@@ -299,7 +319,7 @@ public class RetentionPolicyRepository(
                     {
                         executionResult.Items.Add(new RetentionTagActionDto
                         {
-                            Repository = repo.Name,
+                            Repository = repo,
                             Tag = tag,
                             Action = ActionError,
                             Reason = $"{problem}; nothing in this repository was deleted"
@@ -324,7 +344,7 @@ public class RetentionPolicyRepository(
                 void Report(RetentionImage image, string tag, string action, string reason) =>
                     executionResult.Items.Add(new RetentionTagActionDto
                     {
-                        Repository = repo.Name,
+                        Repository = repo,
                         Tag = tag,
                         Digest = image.Digest,
                         CreatedAt = image.CreatedAt,
@@ -388,7 +408,7 @@ public class RetentionPolicyRepository(
 
                     if (!dryRun)
                     {
-                        var delRes = await registryRepository.DeleteManifest(repo.Name, image.Digest, callerId, clientAddress);
+                        var delRes = await registryRepository.DeleteManifestForRetentionAsync(repo, image.Digest, actor, clientAddress);
                         if (delRes.Status != RepositoryStatus.Success)
                         {
                             executionResult.FailedDeletionsCount++;
@@ -428,14 +448,14 @@ public class RetentionPolicyRepository(
                         ("deletedDigests", executionResult.DeletedDigestsCount),
                         ("skippedRepositories", executionResult.SkippedRepositoriesCount),
                         ("failedDeletions", executionResult.FailedDeletionsCount)),
-                    actor: new AuditActor(caller.Id, caller.Username),
+                    actor: actor,
                     clientAddress: clientAddress);
 
                 await context.SaveChangesAsync();
 
                 await webhookDispatcher.DispatchEventAsync(
                     "retention",
-                    caller.Username,
+                    actor.Username,
                     policy.RepositoryPattern,
                     $"policy '{policy.Name}' deleted {executionResult.DeletedTagsCount} tag(s)");
             }
@@ -605,20 +625,11 @@ public class RetentionPolicyRepository(
             return 0;
         }
 
-        var adminCaller = await context.Users
-            .AsNoTracking()
-            .OrderBy(u => u.Id)
-            .FirstOrDefaultAsync();
-
-        if (adminCaller is null)
-        {
-            return 0;
-        }
-
         var executedCount = 0;
         foreach (var policyId in duePolicyIds)
         {
-            var res = await ExecutePolicy(policyId, dryRun: false, callerId: adminCaller.Id, clientAddress: null);
+            // Scheduled runs act as "system", not as whichever account happens to have the lowest id.
+            var res = await ExecutePolicy(policyId, dryRun: false, ScheduledRunActor, clientAddress: null);
             if (res.Status == RepositoryStatus.Success)
             {
                 executedCount++;

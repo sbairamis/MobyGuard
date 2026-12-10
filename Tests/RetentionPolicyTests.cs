@@ -578,6 +578,41 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(0, await repo.ExecuteDueScheduledPoliciesAsync());
     }
 
+    [Fact]
+    public async Task ScheduledRun_IsAttributedToSystem_AndDoesNotDependOnTheFirstUserAccount()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        const string oldDigest = "sha256:ee11111111111111111111111111111111111111111111111111111111111111";
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", oldDigest, DaysAgoIso(30));
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:ee22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(1));
+        var policy = await CreatePolicyAsync(adminClient, "Nightly", keepLastCount: 1, protectedTagPatterns: "v*", runIntervalHours: 24);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+        await db.RetentionPolicies.Where(p => p.Id == policy.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.NextRunAt, DateTime.UtcNow.AddMinutes(-1)), TestContext.Current.CancellationToken);
+
+        // The scheduler used to borrow the lowest-id account; demoting it must not change what retention sees.
+        var firstUserId = await db.Users.MinAsync(u => u.Id, TestContext.Current.CancellationToken);
+        await db.Users.Where(u => u.Id == firstUserId)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.UserTypeId, (int)PrimaryKeys.UserTypes.User), TestContext.Current.CancellationToken);
+
+        var repo = scope.ServiceProvider.GetRequiredService<MobyGuard.Repos.RetentionPolicyRepository>();
+        Assert.Equal(1, await repo.ExecuteDueScheduledPoliciesAsync());
+        Assert.Contains($"DELETE /v2/team-a/demo-app/manifests/{oldDigest}", _factory.RegistryHandler.RequestLog);
+
+        var rows = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.Description == nameof(AuditLogEnums.Description.Retention_Policy_Executed)
+                        || a.Description == nameof(AuditLogEnums.Description.Manifest_Deleted))
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r =>
+        {
+            Assert.Equal(AuditService.SystemActor, r.Username);
+            Assert.Null(r.ActorUserId);
+        });
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(
