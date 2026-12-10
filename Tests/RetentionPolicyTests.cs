@@ -394,6 +394,39 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.DoesNotContain("stale", tags);
     }
 
+    [Fact]
+    public async Task ExecutePolicy_KeepLastCountsImages_NotTagsPointingAtTheSameImage()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Typical semver tagging: every release image carries two tags.
+        const string image13 = "sha256:a131313131313131313131313131313131313131313131313131313131313131";
+        const string image12 = "sha256:a121212121212121212121212121212121212121212121212121212121212121";
+        const string image11 = "sha256:a111111111111111111111111111111111111111111111111111111111111111";
+        foreach (var (digest, tags, age) in new[]
+                 {
+                     (image13, new[] { "1.3.0", "1.3" }, 3),
+                     (image12, new[] { "1.2.0", "1.2" }, 6),
+                     (image11, new[] { "1.1.0", "1.1" }, 9)
+                 })
+        {
+            foreach (var tag in tags)
+            {
+                _factory.RegistryHandler.SetDemoTagManifest(tag, digest, DaysAgoIso(age));
+            }
+        }
+
+        var policy = await CreatePolicyAsync(adminClient, "Keep Two Releases", keepLastCount: 2, protectedTagPatterns: "v*");
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(1, report.DeletedDigestsCount);
+        Assert.Equal(2, report.DeletedTagsCount);
+        Assert.Equal(0, report.SkippedSharedDigestTagsCount);
+
+        var remaining = await GetTagsAsync(adminClient);
+        Assert.Equal(["1.2", "1.2.0", "1.3", "1.3.0", "v1.0.0"], remaining.Order(StringComparer.Ordinal));
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

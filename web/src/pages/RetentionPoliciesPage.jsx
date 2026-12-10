@@ -130,7 +130,7 @@ export default function RetentionPoliciesPage({ notify }) {
       const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
       if (!dryRun) {
         notify(
-          `Executed "${policy.name}": deleted ${report.deletedTagsCount} tag(s) (${report.deletedDigestsCount} digest(s))` +
+          `Executed "${policy.name}": deleted ${report.deletedDigestsCount} image(s) (${report.deletedTagsCount} tag(s))` +
             (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
           problems > 0 ? 'err' : 'ok'
         )
@@ -257,7 +257,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     <td>
                       <div className="row" style={{ gap: 6 }}>
                         {p.keepLastCount != null && (
-                          <span className="badge info">Keep last {p.keepLastCount}</span>
+                          <span className="badge info">Keep last {p.keepLastCount} {p.keepLastCount === 1 ? 'image' : 'images'}</span>
                         )}
                         {p.maxAgeDays != null && (
                           <span className="badge accent">Max age {p.maxAgeDays}d</span>
@@ -372,7 +372,7 @@ export default function RetentionPoliciesPage({ notify }) {
 
             <div className="form-grid-2">
               <label className="field">
-                Keep Last N Tags (Optional)
+                Keep Last N Images (Optional)
                 <input
                   type="number"
                   min={1}
@@ -380,7 +380,10 @@ export default function RetentionPoliciesPage({ notify }) {
                   onChange={(e) => setKeepLastCount(e.target.value)}
                   placeholder="e.g. 10"
                 />
-                <span className="field-hint">Always keep the newest N non-protected tags per repository.</span>
+                <span className="field-hint">
+                  Always keep the newest N images per repository. An image counts once however many tags it has;
+                  protected images do not use up a slot.
+                </span>
               </label>
 
               <label className="field">
@@ -393,7 +396,7 @@ export default function RetentionPoliciesPage({ notify }) {
                   placeholder="e.g. 30"
                 />
                 <span className="field-hint">
-                  Delete non-protected tags older than X days. With Keep Last set, the newest N are kept even when older.
+                  Delete non-protected images older than X days. With Keep Last set, the newest N are kept even when older.
                 </span>
               </label>
             </div>
@@ -474,7 +477,7 @@ export default function RetentionPoliciesPage({ notify }) {
               <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
               <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
               <span className="badge err">
-                {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedTagsCount} tag(s) ({executionReport.deletedDigestsCount} digest(s))
+                {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedDigestsCount} image(s) ({executionReport.deletedTagsCount} tag(s))
               </span>
               {executionReport.skippedSharedDigestTagsCount > 0 && (
                 <span className="badge accent">

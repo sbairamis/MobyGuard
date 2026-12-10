@@ -308,153 +308,101 @@ public class RetentionPolicyRepository(
 
                 executionResult.EvaluatedTagsCount += tagSnapshots.Count;
 
-                var keptDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var candidateRemovals = new List<(string Tag, string Digest, DateTime? CreatedAt, string Reason)>();
-
-                // 1. Always keep protected tags
-                foreach (var snap in tagSnapshots.Where(s => s.MatchedProtectedPattern is not null))
-                {
-                    executionResult.ProtectedTagsCount++;
-                    keptDigests.Add(snap.Digest);
-                    executionResult.Items.Add(new RetentionTagActionDto
-                    {
-                        Repository = repo.Name,
-                        Tag = snap.Tag,
-                        Digest = snap.Digest,
-                        CreatedAt = snap.CreatedAt,
-                        Action = "Kept",
-                        Reason = $"Protected by pattern '{snap.MatchedProtectedPattern}'"
-                    });
-                }
-
-                // 2. Keep tags whose age is unknown. Without a real creation date there is no basis for ranking
-                //    or ageing them, and reproducible builds (Jib, ko, Bazel, Nix, Buildpacks) stamp every image
-                //    with 1970/1980, which would otherwise make the newest release look decades old.
-                foreach (var snap in tagSnapshots.Where(s => s.MatchedProtectedPattern is null && !HasRealCreationDate(s.CreatedAt)))
-                {
-                    keptDigests.Add(snap.Digest);
-                    executionResult.Items.Add(new RetentionTagActionDto
-                    {
-                        Repository = repo.Name,
-                        Tag = snap.Tag,
-                        Digest = snap.Digest,
-                        CreatedAt = snap.CreatedAt,
-                        Action = "Kept",
-                        Reason = snap.CreatedAt is null
-                            ? "Image has no creation date; never deleted automatically"
-                            : $"Placeholder creation date {snap.CreatedAt.Value:yyyy-MM-dd} (reproducible build); never deleted automatically"
-                    });
-                }
-
-                // 3. Evaluate the remaining non-protected tags ordered newest-first
-                var nonProtected = tagSnapshots
-                    .Where(s => s.MatchedProtectedPattern is null && HasRealCreationDate(s.CreatedAt))
-                    .OrderByDescending(s => s.CreatedAt!.Value)
-                    .ThenByDescending(s => s.Tag, StringComparer.Ordinal)
+                // Deleting is per image (digest): the registry removes every tag that points at it. So rules are
+                // applied to images, and an image is kept whenever any of its tags must be kept.
+                var images = tagSnapshots
+                    .GroupBy(s => s.Digest, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new RetentionImage(
+                        g.Key,
+                        g.First().CreatedAt,
+                        g.OrderBy(s => s.Tag, StringComparer.Ordinal).Select(s => (s.Tag, s.MatchedProtectedPattern)).ToList()))
                     .ToList();
 
-                for (var index = 0; index < nonProtected.Count; index++)
+                void Report(RetentionImage image, string tag, string action, string reason) =>
+                    executionResult.Items.Add(new RetentionTagActionDto
+                    {
+                        Repository = repo.Name,
+                        Tag = tag,
+                        Digest = image.Digest,
+                        CreatedAt = image.CreatedAt,
+                        Action = action,
+                        Reason = reason
+                    });
+
+                // 1. Images carrying a protected tag are kept, together with their other tags.
+                foreach (var image in images.Where(i => i.ProtectingTag is not null))
                 {
-                    var snap = nonProtected[index];
-                    var (expired, reason) = EvaluateExpiry(policy, index, snap.CreatedAt, nowUtc);
+                    foreach (var (tag, pattern) in image.Tags)
+                    {
+                        if (pattern is not null)
+                        {
+                            executionResult.ProtectedTagsCount++;
+                            Report(image, tag, "Kept", $"Protected by pattern '{pattern}'");
+                        }
+                        else
+                        {
+                            executionResult.SkippedSharedDigestTagsCount++;
+                            Report(image, tag, "SkippedSharedDigest", $"Same image as protected tag '{image.ProtectingTag}'");
+                        }
+                    }
+                }
+
+                // 2. Images whose age is unknown are kept. Without a real creation date there is no basis for ranking
+                //    or ageing them, and reproducible builds (Jib, ko, Bazel, Nix, Buildpacks) stamp every image
+                //    with 1970/1980, which would otherwise make the newest release look decades old.
+                foreach (var image in images.Where(i => i.ProtectingTag is null && !HasRealCreationDate(i.CreatedAt)))
+                {
+                    var reason = image.CreatedAt is null
+                        ? "Image has no creation date; never deleted automatically"
+                        : $"Placeholder creation date {image.CreatedAt.Value:yyyy-MM-dd} (reproducible build); never deleted automatically";
+                    foreach (var (tag, _) in image.Tags)
+                    {
+                        Report(image, tag, "Kept", reason);
+                    }
+                }
+
+                // 3. Rank the remaining images newest-first and apply the policy rules to each image.
+                var ranked = images
+                    .Where(i => i.ProtectingTag is null && HasRealCreationDate(i.CreatedAt))
+                    .OrderByDescending(i => i.CreatedAt!.Value)
+                    .ThenByDescending(i => i.Tags[^1].Tag, StringComparer.Ordinal)
+                    .ToList();
+
+                for (var index = 0; index < ranked.Count; index++)
+                {
+                    var image = ranked[index];
+                    var (expired, reason) = EvaluateExpiry(policy, index, image.CreatedAt, nowUtc);
 
                     if (!expired)
                     {
-                        keptDigests.Add(snap.Digest);
-                        executionResult.Items.Add(new RetentionTagActionDto
+                        foreach (var (tag, _) in image.Tags)
                         {
-                            Repository = repo.Name,
-                            Tag = snap.Tag,
-                            Digest = snap.Digest,
-                            CreatedAt = snap.CreatedAt,
-                            Action = "Kept",
-                            Reason = reason
-                        });
-                    }
-                    else
-                    {
-                        candidateRemovals.Add((snap.Tag, snap.Digest, snap.CreatedAt, reason));
-                    }
-                }
+                            Report(image, tag, "Kept", reason);
+                        }
 
-                // 4. Process candidate removals with shared-digest protection
-                var deletedDigestsInRepo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                foreach (var candidate in candidateRemovals)
-                {
-                    if (keptDigests.Contains(candidate.Digest))
-                    {
-                        executionResult.SkippedSharedDigestTagsCount++;
-                        executionResult.Items.Add(new RetentionTagActionDto
-                        {
-                            Repository = repo.Name,
-                            Tag = candidate.Tag,
-                            Digest = candidate.Digest,
-                            CreatedAt = candidate.CreatedAt,
-                            Action = "SkippedSharedDigest",
-                            Reason = $"{candidate.Reason}, but digest is shared with a kept/protected tag"
-                        });
                         continue;
                     }
 
-                    if (dryRun)
+                    if (!dryRun)
                     {
-                        executionResult.DeletedTagsCount++;
-                        if (deletedDigestsInRepo.Add(candidate.Digest))
+                        var delRes = await registryRepository.DeleteManifest(repo.Name, image.Digest, callerId, clientAddress);
+                        if (delRes.Status != RepositoryStatus.Success)
                         {
-                            executionResult.DeletedDigestsCount++;
-                        }
-
-                        executionResult.Items.Add(new RetentionTagActionDto
-                        {
-                            Repository = repo.Name,
-                            Tag = candidate.Tag,
-                            Digest = candidate.Digest,
-                            CreatedAt = candidate.CreatedAt,
-                            Action = "WouldDelete",
-                            Reason = candidate.Reason
-                        });
-                    }
-                    else
-                    {
-                        var alreadyDeletedDigest = !deletedDigestsInRepo.Add(candidate.Digest);
-                        if (!alreadyDeletedDigest)
-                        {
-                            var delRes = await registryRepository.DeleteManifest(
-                                repo.Name,
-                                candidate.Digest,
-                                callerId,
-                                clientAddress);
-
-                            if (delRes.Status != RepositoryStatus.Success)
+                            executionResult.FailedDeletionsCount++;
+                            foreach (var (tag, _) in image.Tags)
                             {
-                                deletedDigestsInRepo.Remove(candidate.Digest);
-                                executionResult.FailedDeletionsCount++;
-                                executionResult.Items.Add(new RetentionTagActionDto
-                                {
-                                    Repository = repo.Name,
-                                    Tag = candidate.Tag,
-                                    Digest = candidate.Digest,
-                                    CreatedAt = candidate.CreatedAt,
-                                    Action = ActionError,
-                                    Reason = $"{candidate.Reason}, but the registry delete failed ({delRes.Status})"
-                                });
-                                continue;
+                                Report(image, tag, ActionError, $"{reason}, but the registry delete failed ({delRes.Status})");
                             }
 
-                            executionResult.DeletedDigestsCount++;
+                            continue;
                         }
+                    }
 
+                    executionResult.DeletedDigestsCount++;
+                    foreach (var (tag, _) in image.Tags)
+                    {
                         executionResult.DeletedTagsCount++;
-                        executionResult.Items.Add(new RetentionTagActionDto
-                        {
-                            Repository = repo.Name,
-                            Tag = candidate.Tag,
-                            Digest = candidate.Digest,
-                            CreatedAt = candidate.CreatedAt,
-                            Action = "Deleted",
-                            Reason = candidate.Reason
-                        });
+                        Report(image, tag, dryRun ? "WouldDelete" : "Deleted", reason);
                     }
                 }
             }
@@ -497,6 +445,14 @@ public class RetentionPolicyRepository(
         }
     }
 
+    private sealed record RetentionImage(
+        string Digest,
+        DateTime? CreatedAt,
+        List<(string Tag, string? MatchedProtectedPattern)> Tags)
+    {
+        public string? ProtectingTag => Tags.FirstOrDefault(t => t.MatchedProtectedPattern is not null).Tag;
+    }
+
     /// <summary>
     /// Creation dates before this are placeholders (the Unix epoch, or 1980 for zip-compatible tooling such as
     /// Buildpacks) rather than real build times; container images did not exist then.
@@ -507,9 +463,9 @@ public class RetentionPolicyRepository(
         => createdAt.HasValue && createdAt.Value >= PlaceholderCreationDateCutoff;
 
     /// <summary>
-    /// Decides whether the tag at <paramref name="newestFirstIndex"/> (0 = newest non-protected tag) expires.
-    /// Each configured rule must agree before a tag is deleted: Keep Last N is a floor that Max Age can never
-    /// cut into, and Max Age spares recent tags beyond the newest N.
+    /// Decides whether the image at <paramref name="newestFirstIndex"/> (0 = newest non-protected image) expires.
+    /// Each configured rule must agree before an image is deleted: Keep Last N is a floor that Max Age can never
+    /// cut into, and Max Age spares recent images beyond the newest N.
     /// </summary>
     internal static (bool Expired, string Reason) EvaluateExpiry(
         RetentionPolicy policy,
@@ -522,7 +478,7 @@ public class RetentionPolicyRepository(
 
         if (keepLast.HasValue && newestFirstIndex < keepLast.Value)
         {
-            return (false, $"Among the newest {keepLast.Value}");
+            return (false, $"Among the newest {keepLast.Value} image(s)");
         }
 
         if (maxAgeDays.HasValue)
@@ -538,11 +494,11 @@ public class RetentionPolicyRepository(
             }
 
             return (true, keepLast.HasValue
-                ? $"Beyond the newest {keepLast.Value} and older than {maxAgeDays.Value} day(s)"
+                ? $"Beyond the newest {keepLast.Value} image(s) and older than {maxAgeDays.Value} day(s)"
                 : $"Older than {maxAgeDays.Value} day(s)");
         }
 
-        return (true, $"Beyond the newest {keepLast!.Value}");
+        return (true, $"Beyond the newest {keepLast!.Value} image(s)");
     }
 
     private static string DescribePolicy(RetentionPolicy policy) => AuditService.Describe(
