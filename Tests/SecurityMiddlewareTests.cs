@@ -119,4 +119,42 @@ public class SecurityMiddlewareTests : IClassFixture<CustomWebApplicationFactory
             TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, eventsRes.StatusCode);
     }
+
+    // Behind a TLS-terminating reverse proxy that is not listed in TrustedProxies, MobyGuard sees plain http
+    // while the browser sends an https Origin. Same-origin browser requests must still be accepted.
+    [Fact]
+    public async Task CsrfProtection_AllowsSameOriginBrowserLogin_WhenProxySchemeIsNotForwarded()
+    {
+        // Modern browser: Sec-Fetch-Site is authoritative.
+        using (var loginReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login"))
+        {
+            loginReq.Content = JsonContent.Create(new LoginUserDto { Username = "Admin", Password = "admin" });
+            loginReq.Headers.Add("Sec-Fetch-Site", "same-origin");
+            loginReq.Headers.Add("Origin", "https://localhost");
+
+            var loginRes = await _factory.CreateClient().SendAsync(loginReq, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
+        }
+
+        // Browser without Fetch Metadata: the Origin host must match, the scheme cannot be relied on.
+        using (var legacyReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login"))
+        {
+            legacyReq.Content = JsonContent.Create(new LoginUserDto { Username = "Admin", Password = "admin" });
+            legacyReq.Headers.Add("Origin", "https://localhost");
+
+            var legacyRes = await _factory.CreateClient().SendAsync(legacyReq, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, legacyRes.StatusCode);
+        }
+
+        // A different host or port is still rejected.
+        foreach (var badOrigin in new[] { "https://evil.example.com", "https://localhost:8443" })
+        {
+            using var badReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login");
+            badReq.Content = JsonContent.Create(new LoginUserDto { Username = "Admin", Password = "admin" });
+            badReq.Headers.Add("Origin", badOrigin);
+
+            var badRes = await _factory.CreateClient().SendAsync(badReq, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Forbidden, badRes.StatusCode);
+        }
+    }
 }

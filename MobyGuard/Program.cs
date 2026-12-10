@@ -195,6 +195,8 @@ if (string.IsNullOrWhiteSpace(registryTokenOptions.WebhookSecret))
 
 app.UseForwardedHeaders();
 
+app.UseUntrustedProxyWarning();
+
 app.UseSecurityHeaders();
 
 app.UseExceptionHandler();

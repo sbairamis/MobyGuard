@@ -40,6 +40,36 @@ public static class SecurityMiddlewareExtensions
         });
     }
 
+    /// <summary>
+    /// Logs one warning when a request carries X-Forwarded-For/Proto from a peer outside HostingOptions:TrustedProxies.
+    /// Must run after UseForwardedHeaders, which moves the values it applies into X-Original-* headers.
+    /// </summary>
+    public static IApplicationBuilder UseUntrustedProxyWarning(this IApplicationBuilder app)
+    {
+        var logger = app.ApplicationServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("MobyGuard.Middleware.ForwardedHeaders");
+        var warned = 0;
+
+        return app.Use(async (context, next) =>
+        {
+            var headers = context.Request.Headers;
+
+            if ((headers.ContainsKey("X-Forwarded-For") || headers.ContainsKey("X-Forwarded-Proto"))
+                && !headers.ContainsKey("X-Original-For")
+                && !headers.ContainsKey("X-Original-Proto")
+                && Interlocked.Exchange(ref warned, 1) == 0)
+            {
+                logger.LogWarning(
+                    "Ignoring X-Forwarded-For/X-Forwarded-Proto from {RemoteIp} because it is not in HostingOptions:TrustedProxies (TRUSTED_PROXIES). "
+                    + "Until it is trusted, every client appears with the proxy's IP in audit logs and login lockouts, and session cookies are not marked Secure. "
+                    + "Set TRUSTED_PROXIES to the reverse proxy's IP or subnet.",
+                    context.Connection.RemoteIpAddress);
+            }
+
+            await next();
+        });
+    }
+
     public static IApplicationBuilder UseCsrfProtection(this IApplicationBuilder app)
     {
         return app.Use(async (context, next) =>
@@ -89,54 +119,48 @@ public static class SecurityMiddlewareExtensions
 
     private static bool IsSameOriginBrowserRequest(HttpRequest request)
     {
-        var expectedOrigin = $"{request.Scheme}://{request.Host}";
-
-        // 1. Reject cross-site and sibling-subdomain ("same-site") browser requests via Fetch Metadata.
-        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var secFetchSiteValues))
+        // 1. Fetch Metadata is set by the browser and cannot be forged by page scripts, so when present it decides:
+        //    only same-origin (or user-initiated "none") requests pass; cross-site and sibling-subdomain requests fail.
+        //    It does not depend on the scheme MobyGuard sees, which is http behind a TLS-terminating proxy
+        //    whose X-Forwarded-Proto is not trusted.
+        var secFetchSite = request.Headers["Sec-Fetch-Site"].ToString().Trim();
+        if (!string.IsNullOrEmpty(secFetchSite))
         {
-            var secFetchSite = secFetchSiteValues.ToString().Trim();
-            if (!string.IsNullOrEmpty(secFetchSite)
-                && !string.Equals(secFetchSite, "same-origin", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(secFetchSite, "none", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            return string.Equals(secFetchSite, "same-origin", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(secFetchSite, "none", StringComparison.OrdinalIgnoreCase);
         }
 
-        // 2. If Origin is supplied, it must exactly match the request scheme + host (rejecting "null" and cross-origin).
-        if (request.Headers.TryGetValue("Origin", out var originValues))
+        // 2. Browsers without Fetch Metadata: Origin, or Referer when Origin is absent, must name this host and port
+        //    (rejecting "null" and cross-origin values). The scheme is not compared, for the same proxy reason.
+        var origin = request.Headers.Origin.ToString().Trim();
+        if (!string.IsNullOrEmpty(origin))
         {
-            var origin = originValues.ToString().Trim();
-            if (!string.IsNullOrEmpty(origin))
-            {
-                if (!string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                return true;
-            }
+            return MatchesRequestHost(origin, request);
         }
 
-        // 3. Fallback to Referer when Origin is absent on older browsers.
-        if (request.Headers.TryGetValue("Referer", out var refererValues))
+        var referer = request.Headers.Referer.ToString().Trim();
+        if (!string.IsNullOrEmpty(referer))
         {
-            var referer = refererValues.ToString().Trim();
-            if (!string.IsNullOrEmpty(referer))
-            {
-                if (!Uri.TryCreate(referer, UriKind.Absolute, out var refererUri))
-                {
-                    return false;
-                }
-
-                var refererOrigin = $"{refererUri.Scheme}://{refererUri.Authority}";
-                if (!string.Equals(refererOrigin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-            }
+            return MatchesRequestHost(referer, request);
         }
 
+        // 3. No browser headers at all: a non-browser client, which cannot carry a victim's SameSite=Strict cookie.
         return true;
+    }
+
+    private static bool MatchesRequestHost(string originOrReferer, HttpRequest request)
+    {
+        if (!Uri.TryCreate(originOrReferer, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || !request.Host.HasValue)
+        {
+            return false;
+        }
+
+        // A Host header without a port means the browser used the default port of its own scheme.
+        var requestPort = request.Host.Port ?? (uri.Scheme == Uri.UriSchemeHttps ? 443 : 80);
+
+        return string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase)
+               && uri.Port == requestPort;
     }
 }
