@@ -508,6 +508,36 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(["Release"], report.Items.Where(i => i.Action == "WouldDelete").Select(i => i.Tag));
     }
 
+    [Fact]
+    public async Task ExecutePolicy_RejectsALiveRunWhileAnotherIsInProgress_ButAllowsDryRuns()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", "sha256:cc11111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(30));
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:cc22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(1));
+        var policy = await CreatePolicyAsync(adminClient, "Gate", keepLastCount: 1, protectedTagPatterns: "v*");
+
+        var gate = _factory.Services.GetRequiredService<RetentionRunGate>();
+        using (var lease = gate.TryEnter())
+        {
+            Assert.NotNull(lease); // stands in for a run that is still deleting
+
+            var blocked = await adminClient.PostAsync($"/api/v1/RetentionPolicy/{policy.Id}/run?dryRun=false", null, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+            var problem = await blocked.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(ResponseMessages.RetentionRunInProgress, problem!.Detail);
+
+            var preview = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+            Assert.Equal(1, preview.DeletedTagsCount);
+
+            Assert.Contains("build-old", await GetTagsAsync(adminClient));
+        }
+
+        var live = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(1, live.DeletedTagsCount);
+        using var probe = gate.TryEnter();
+        Assert.NotNull(probe); // released after the run
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

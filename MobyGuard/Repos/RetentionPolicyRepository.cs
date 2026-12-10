@@ -17,6 +17,7 @@ public class RetentionPolicyRepository(
     RegistryRepository registryRepository,
     OutboundWebhookDispatcher webhookDispatcher,
     AuditService audit,
+    RetentionRunGate runGate,
     ILogger<RetentionPolicyRepository> logger)
 {
     private const string ActionError = "Error";
@@ -205,6 +206,13 @@ public class RetentionPolicyRepository(
         int callerId,
         IPAddress? clientAddress)
     {
+        // Dry runs only read, so they may overlap; live runs take the gate for their whole duration.
+        using var runLease = dryRun ? null : runGate.TryEnter();
+        if (!dryRun && runLease is null)
+        {
+            return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionRunInProgress);
+        }
+
         try
         {
             var policy = await context.RetentionPolicies.FindAsync(id);
