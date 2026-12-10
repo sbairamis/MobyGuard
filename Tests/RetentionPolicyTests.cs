@@ -490,6 +490,24 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(3, blobGets); // one config per image: DemoDigest (v1.0.0), imageA, imageB
     }
 
+    [Fact]
+    public async Task TagsDifferingOnlyByCase_AreListedAndEvaluatedSeparately()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        _factory.RegistryHandler.SetDemoTagManifest("release", "sha256:ca11111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(1));
+        _factory.RegistryHandler.SetDemoTagManifest("Release", "sha256:ca22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(40));
+
+        var tags = await GetTagsAsync(adminClient);
+        Assert.Contains("release", tags);
+        Assert.Contains("Release", tags);
+
+        var policy = await CreatePolicyAsync(adminClient, "Case Sensitive", keepLastCount: 1, protectedTagPatterns: "v*");
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+        Assert.Equal(3, report.EvaluatedTagsCount);
+        Assert.Equal(["Release"], report.Items.Where(i => i.Action == "WouldDelete").Select(i => i.Tag));
+    }
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(
