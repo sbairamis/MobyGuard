@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace MobyGuard.Database.Dtos.RegistryDtos;
 
 public class RegistryRepositoryDto
@@ -37,14 +35,6 @@ public class RegistryManifestDto
     public List<string> ExposedPorts { get; set; } = [];
     public List<RegistryLayerDto> Layers { get; set; } = [];
     public List<RegistryPlatformDto> Platforms { get; set; } = [];
-
-    /// <summary>
-    /// True when the registry failed to return the platform manifest or image config, so
-    /// <see cref="CreatedAt"/> is missing because of an error rather than because the image has no date.
-    /// Retention must not act on such a snapshot.
-    /// </summary>
-    [JsonIgnore]
-    public bool MetadataIncomplete { get; set; }
 }
 
 public class RegistryLayerDto
