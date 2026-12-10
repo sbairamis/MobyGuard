@@ -495,6 +495,10 @@ public partial class RegistryRepository(
                         using var platDoc = await JsonDocument.ParseAsync(platStream);
                         await PopulateSingleManifestLayersAndConfigAsync(client, repoName, platDoc.RootElement, dto);
                     }
+                    else
+                    {
+                        dto.MetadataIncomplete = true;
+                    }
                 }
 
                 if (dto.TotalSizeBytes == 0)
@@ -905,9 +909,10 @@ public partial class RegistryRepository(
     {
         try
         {
-            var configRes = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}");
+            using var configRes = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}");
             if (!configRes.IsSuccessStatusCode)
             {
+                dto.MetadataIncomplete = true;
                 return;
             }
 
@@ -957,7 +962,8 @@ public partial class RegistryRepository(
         }
         catch
         {
-            // Non-critical metadata enrichment
+            // Non-critical for display, but retention must know the creation date is missing due to an error.
+            dto.MetadataIncomplete = true;
         }
     }
 

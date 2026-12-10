@@ -22,6 +22,8 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
     private HashSet<string> _demoTags = new(StringComparer.OrdinalIgnoreCase) { "v1.0.0" };
     private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
+
     public int CatalogRequestCount { get; private set; }
     public int TagsRequestCount { get; private set; }
     public List<string> CapturedTokenSubjects { get; } = [];
@@ -36,6 +38,32 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             CatalogRequestCount = 0;
             TagsRequestCount = 0;
             CapturedTokenSubjects.Clear();
+            _faults.Clear();
+        }
+    }
+
+    /// <summary>Makes matching requests fail with 503, as a flaky or overloaded registry would.</summary>
+    public void FailRequests(Func<string, bool> pathMatches, HttpMethod? method = null)
+    {
+        lock (_lock)
+        {
+            _faults.Add((method, pathMatches));
+        }
+    }
+
+    public void ClearFaults()
+    {
+        lock (_lock)
+        {
+            _faults.Clear();
+        }
+    }
+
+    public string GetConfigDigest(string tag)
+    {
+        lock (_lock)
+        {
+            return _customDemoTagMeta[tag].ConfigDigest;
         }
     }
 
@@ -70,6 +98,14 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         RecordTokenSubject(request.Headers.Authorization);
 
         var path = Uri.UnescapeDataString(request.RequestUri?.AbsolutePath ?? string.Empty);
+
+        lock (_lock)
+        {
+            if (_faults.Any(f => (f.Method is null || f.Method == request.Method) && f.PathMatches(path)))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+        }
 
         if (request.Method == HttpMethod.Get && path == "/v2/_catalog")
         {

@@ -127,8 +127,13 @@ export default function RetentionPoliciesPage({ notify }) {
     try {
       const report = await api.post(`/api/v1/RetentionPolicy/${policy.id}/run?dryRun=${dryRun}`)
       setExecutionReport(report)
+      const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
       if (!dryRun) {
-        notify(`Executed "${policy.name}": deleted ${report.deletedTagsCount} tag(s) (${report.deletedDigestsCount} digest(s)).`, 'ok')
+        notify(
+          `Executed "${policy.name}": deleted ${report.deletedTagsCount} tag(s) (${report.deletedDigestsCount} digest(s))` +
+            (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
+          problems > 0 ? 'err' : 'ok'
+        )
         await loadPolicies()
       }
     } catch (err) {
@@ -470,7 +475,25 @@ export default function RetentionPoliciesPage({ notify }) {
                   Skipped (Shared Digest): {executionReport.skippedSharedDigestTagsCount}
                 </span>
               )}
+              {executionReport.skippedRepositoriesCount > 0 && (
+                <span className="badge warn">
+                  Skipped Repos (registry errors): {executionReport.skippedRepositoriesCount}
+                </span>
+              )}
+              {executionReport.failedDeletionsCount > 0 && (
+                <span className="badge warn">
+                  Failed Deletions: {executionReport.failedDeletionsCount}
+                </span>
+              )}
             </div>
+
+            {executionReport.skippedRepositoriesCount > 0 && (
+              <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+                Some tags could not be read from the registry. Those repositories were left untouched, because deleting
+                without a complete picture could remove protected or recent tags that share an image. Run the policy
+                again once the registry is healthy.
+              </p>
+            )}
 
             <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
               <table>
@@ -491,14 +514,16 @@ export default function RetentionPoliciesPage({ notify }) {
                   ) : (
                     executionReport.items.map((item, idx) => (
                       <tr key={idx}>
-                        <td><code>{item.repository}:{item.tag}</code></td>
+                        <td><code>{item.tag ? `${item.repository}:${item.tag}` : item.repository}</code></td>
                         <td className="mono muted">{item.digest ? `${item.digest.slice(0, 19)}…` : '—'}</td>
                         <td className="muted">{formatDate(item.createdAt)}</td>
                         <td>
                           <span className={`badge ${
                             item.action === 'Deleted' || item.action === 'WouldDelete'
                               ? 'err'
-                              : item.action === 'SkippedSharedDigest'
+                              : item.action === 'Error'
+                                ? 'warn'
+                                : item.action === 'SkippedSharedDigest'
                                 ? 'accent'
                                 : 'ok'
                           }`}>

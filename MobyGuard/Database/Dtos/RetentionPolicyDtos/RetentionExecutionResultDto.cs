@@ -11,6 +11,12 @@ public class RetentionExecutionResultDto
     public int DeletedDigestsCount { get; set; }
     public int DeletedTagsCount { get; set; }
     public int SkippedSharedDigestTagsCount { get; set; }
+
+    /// <summary>Repositories left untouched because the registry could not be read completely.</summary>
+    public int SkippedRepositoriesCount { get; set; }
+
+    /// <summary>Deletions the registry rejected or failed to perform.</summary>
+    public int FailedDeletionsCount { get; set; }
     public List<RetentionTagActionDto> Items { get; set; } = [];
 }
 

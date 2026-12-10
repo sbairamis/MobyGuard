@@ -18,6 +18,8 @@ public class RetentionPolicyRepository(
     AuditService audit,
     ILogger<RetentionPolicyRepository> logger)
 {
+    private const string ActionError = "Error";
+
     public async Task<Result<List<RetentionPolicyDto>>> GetAll()
     {
         try
@@ -245,23 +247,63 @@ public class RetentionPolicyRepository(
             foreach (var repo in matchingRepos)
             {
                 var tagsResult = await registryRepository.GetTags(repo.Name, callerId, forceRefresh: true);
-                if (tagsResult.Status != RepositoryStatus.Success || tagsResult.Data is null || tagsResult.Data.Tags.Count == 0)
+                if (tagsResult.Status != RepositoryStatus.Success || tagsResult.Data is null)
+                {
+                    executionResult.SkippedRepositoriesCount++;
+                    executionResult.Items.Add(new RetentionTagActionDto
+                    {
+                        Repository = repo.Name,
+                        Action = ActionError,
+                        Reason = $"Could not list tags ({tagsResult.Status}); repository skipped"
+                    });
+                    continue;
+                }
+
+                if (tagsResult.Data.Tags.Count == 0)
                 {
                     continue;
                 }
 
                 var tagSnapshots = new List<(string Tag, string Digest, DateTime? CreatedAt, string? MatchedProtectedPattern)>();
+                var unreadableTags = new List<(string Tag, string Problem)>();
 
                 foreach (var tag in tagsResult.Data.Tags)
                 {
                     var manifestRes = await registryRepository.GetManifest(repo.Name, tag, callerId);
                     if (manifestRes.Status != RepositoryStatus.Success || manifestRes.Data is null || string.IsNullOrWhiteSpace(manifestRes.Data.Digest))
                     {
+                        unreadableTags.Add((tag, $"Could not read manifest ({manifestRes.Status})"));
+                        continue;
+                    }
+
+                    if (manifestRes.Data.MetadataIncomplete)
+                    {
+                        unreadableTags.Add((tag, "Could not read image config, so its creation date is unknown"));
                         continue;
                     }
 
                     var matchedProtected = FindMatchingProtectedPattern(tag, protectedPatterns);
                     tagSnapshots.Add((tag, manifestRes.Data.Digest, manifestRes.Data.CreatedAt, matchedProtected));
+                }
+
+                // Fail closed: deleting a manifest removes every tag that points at it, so a tag we could not read
+                // might be a protected or newest tag sharing a digest with a deletion candidate, or might itself be
+                // misranked. Leave the whole repository alone until the registry answers for every tag.
+                if (unreadableTags.Count > 0)
+                {
+                    executionResult.SkippedRepositoriesCount++;
+                    foreach (var (tag, problem) in unreadableTags)
+                    {
+                        executionResult.Items.Add(new RetentionTagActionDto
+                        {
+                            Repository = repo.Name,
+                            Tag = tag,
+                            Action = ActionError,
+                            Reason = $"{problem}; nothing in this repository was deleted"
+                        });
+                    }
+
+                    continue;
                 }
 
                 executionResult.EvaluatedTagsCount += tagSnapshots.Count;
@@ -379,6 +421,16 @@ public class RetentionPolicyRepository(
                             if (delRes.Status != RepositoryStatus.Success)
                             {
                                 deletedDigestsInRepo.Remove(candidate.Digest);
+                                executionResult.FailedDeletionsCount++;
+                                executionResult.Items.Add(new RetentionTagActionDto
+                                {
+                                    Repository = repo.Name,
+                                    Tag = candidate.Tag,
+                                    Digest = candidate.Digest,
+                                    CreatedAt = candidate.CreatedAt,
+                                    Action = ActionError,
+                                    Reason = $"{candidate.Reason}, but the registry delete failed ({delRes.Status})"
+                                });
                                 continue;
                             }
 
@@ -413,7 +465,9 @@ public class RetentionPolicyRepository(
                     details: AuditService.Describe(
                         ("matchedRepositories", executionResult.MatchedRepositoriesCount),
                         ("deletedTags", executionResult.DeletedTagsCount),
-                        ("deletedDigests", executionResult.DeletedDigestsCount)),
+                        ("deletedDigests", executionResult.DeletedDigestsCount),
+                        ("skippedRepositories", executionResult.SkippedRepositoriesCount),
+                        ("failedDeletions", executionResult.FailedDeletionsCount)),
                     actor: new AuditActor(caller.Id, caller.Username),
                     clientAddress: clientAddress);
 
