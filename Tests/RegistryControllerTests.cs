@@ -481,6 +481,15 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         Assert.Null(statusBefore.LastAcknowledgedAt);
         Assert.Contains("garbage-collect", statusBefore.RecommendedCommand);
 
+        // One command per registry generation, each with its own config path, and never --delete-untagged:
+        // on registry:2 that flag deletes the platform manifests of every multi-arch image.
+        Assert.Collection(
+            statusBefore.Commands,
+            v3 => Assert.Equal(("registry:3", true), (v3.Registry, v3.Command.EndsWith("/etc/distribution/config.yml"))),
+            v2 => Assert.Equal(("registry:2", true), (v2.Registry, v2.Command.EndsWith("/etc/docker/registry/config.yml"))));
+        Assert.All(statusBefore.Commands.Select(c => c.Command).Append(statusBefore.RecommendedCommand), command =>
+            Assert.DoesNotContain("--delete-untagged", command));
+
         // Delete a manifest
         var deleteRes = await adminClient.DeleteAsync(
             "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=v1.0.0",

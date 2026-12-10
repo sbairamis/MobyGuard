@@ -105,6 +105,28 @@ public class RegistryGarbageCollectionStatusDto
     public DateTime? LastDeletedAt { get; set; }
     public DateTime? LastAcknowledgedAt { get; set; }
     public string? LastAcknowledgedBy { get; set; }
-    public string RecommendedCommand { get; set; } =
-        "docker exec registry bin/registry garbage-collect /etc/docker/registry/config.yml --delete-untagged";
+    /// <summary>
+    /// Garbage collection for registry:3 (CNCF Distribution v3), whose config lives in /etc/distribution.
+    /// Plain GC frees everything MobyGuard deletes. --delete-untagged is deliberately absent: it also removes
+    /// untagged OCI referrers (signatures, SBOMs) and, on registry:2, every multi-arch image's platform manifests.
+    /// </summary>
+    public string RecommendedCommand { get; set; } = GarbageCollectionCommands.Registry3;
+
+    public List<GarbageCollectionCommandDto> Commands { get; set; } =
+    [
+        new() { Registry = "registry:3", Command = GarbageCollectionCommands.Registry3 },
+        new() { Registry = "registry:2", Command = GarbageCollectionCommands.Registry2 }
+    ];
+}
+
+public class GarbageCollectionCommandDto
+{
+    public string Registry { get; set; } = string.Empty;
+    public string Command { get; set; } = string.Empty;
+}
+
+public static class GarbageCollectionCommands
+{
+    public const string Registry3 = "docker exec registry /bin/registry garbage-collect /etc/distribution/config.yml";
+    public const string Registry2 = "docker exec registry /bin/registry garbage-collect /etc/docker/registry/config.yml";
 }
