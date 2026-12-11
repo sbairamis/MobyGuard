@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text;
-using Microsoft.EntityFrameworkCore;
 using MobyGuard.Auth;
 using MobyGuard.Classes;
 using MobyGuard.Database.Context;

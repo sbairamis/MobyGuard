@@ -6,7 +6,6 @@ using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Helpers;
-using MobyGuard.Repos;
 
 namespace MobyGuard.Services;
 

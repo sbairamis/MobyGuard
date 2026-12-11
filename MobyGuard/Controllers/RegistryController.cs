@@ -7,7 +7,7 @@ using MobyGuard.Repos;
 namespace MobyGuard.Controllers;
 
 [Authorize(Roles = $"{Roles.Admin}, {Roles.User}")]
-public class RegistryController(RegistryRepository repository) : CustomBaseController
+public class RegistryController(RegistryRepository repository, RegistryEventRepository events) : CustomBaseController
 {
     [HttpGet("repositories")]
     [ProducesResponseType(typeof(List<RegistryRepositoryDto>), StatusCodes.Status200OK)]
@@ -115,7 +115,7 @@ public class RegistryController(RegistryRepository repository) : CustomBaseContr
             }
         }
 
-        var result = await repository.ProcessWebhookEvents(
+        var result = await events.ProcessEvents(
             envelope,
             providedSecret,
             HttpContext.Connection.RemoteIpAddress);

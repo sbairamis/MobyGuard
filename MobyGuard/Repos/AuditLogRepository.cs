@@ -3,7 +3,6 @@ using MobyGuard.Classes;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.AuditLogDtos;
 using MobyGuard.Database.Models;
-using MobyGuard.Enumerators;
 using MobyGuard.Global;
 using MobyGuard.Pagination;
 
