@@ -96,7 +96,7 @@ secret with `openssl rand -hex 32` and add this endpoint to the registry's `conf
 notifications:
   endpoints:
     - name: mobyguard
-      url: http://mobyguard:5090/api/v1/Registry/events
+      url: http://mobyguard:8080/api/v1/Registry/events
       headers:
         X-Registry-Webhook-Secret:
           - <REGISTRY_WEBHOOK_SECRET>
@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
     container_name: mobyguard
     ports:
-      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-5090}:5090"
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:
       - ${CERTS_DIR:-./certs}:/app/certs:ro
       - sqlite-data:/app/data
@@ -124,7 +124,7 @@ services:
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -159,7 +159,7 @@ On first start MobyGuard prints a one-time setup token to its log:
 docker compose logs mobyguard
 ```
 
-Open `http://localhost:5090` (or your HTTPS address), enter the token, and create the administrator account.
+Open `http://localhost:8080` (or your HTTPS address), enter the token, and create the administrator account.
 
 ## Configuration
 
@@ -167,13 +167,14 @@ Open `http://localhost:5090` (or your HTTPS address), enter the token, and creat
 | --- | --- | --- |
 | `API_VERSION` | `latest` | Image tag to run. |
 | `API_BIND_IP` | `127.0.0.1` | Host address the port is published on. |
-| `API_PORT` | `5090` | Host port. |
+| `API_PORT` | `8080` | Host port, published to MobyGuard's port 8080. |
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain and keep `mobyguard;localhost`, which the health check and registry events use. |
 | `CERTS_DIR` | `./certs` | Directory containing the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_URL` | `http://registry:5000` | Address MobyGuard uses to reach the registry. |
 | `REGISTRY_WEBHOOK_SECRET` | empty | Shared secret for registry events. Events are refused while it is empty. |
 
+MobyGuard listens on port 8080, the ASP.NET Core default in containers. Set `ASPNETCORE_HTTP_PORTS` to change it.
 To run MobyGuard without Docker Compose, start from [`appsettings.example.json`](MobyGuard/appsettings.example.json).
 
 ## Reverse proxy and TLS
@@ -200,7 +201,7 @@ registry.example.com {
     }
 
     handle {
-        reverse_proxy mobyguard:5090
+        reverse_proxy mobyguard:8080
     }
 }
 ```
@@ -229,7 +230,7 @@ server {
     }
 
     location / {
-        proxy_pass                          http://mobyguard:5090;
+        proxy_pass                          http://mobyguard:8080;
         proxy_set_header  Host              $http_host;
         proxy_set_header  X-Real-IP         $remote_addr;
         proxy_set_header  X-Forwarded-For   $proxy_add_x_forwarded_for;
