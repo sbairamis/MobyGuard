@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Services;
 
@@ -33,7 +34,7 @@ public sealed class OutboundWebhookQueue(ILogger<OutboundWebhookQueue> logger)
         Interlocked.Decrement(ref _pending);
         logger.LogWarning(
             "Outbound webhook queue is full ({Capacity} notifications waiting); dropped the {EventKind} notification for {Repository}.",
-            Capacity, eventKind, repositoryName);
+            Capacity, LogSanitizer.Clean(eventKind), LogSanitizer.Clean(repositoryName));
     }
 
     internal void MarkDelivered() => Interlocked.Decrement(ref _pending);
@@ -73,7 +74,11 @@ public sealed class OutboundWebhookWorker(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Unexpected error while delivering the {EventKind} notification for {Repository}.", item.EventKind, item.RepositoryName);
+                    logger.LogWarning(
+                        ex,
+                        "Unexpected error while delivering the {EventKind} notification for {Repository}.",
+                        LogSanitizer.Clean(item.EventKind),
+                        LogSanitizer.Clean(item.RepositoryName));
                 }
                 finally
                 {

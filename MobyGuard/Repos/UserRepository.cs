@@ -267,7 +267,10 @@ public partial class UserRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while trying to authenticate user: {Username}", loginBodyDto.Username);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while trying to authenticate user: {Username}",
+                LogSanitizer.Clean(loginBodyDto.Username));
 
             return Result<LoginResponseDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
@@ -438,7 +441,10 @@ public partial class UserRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while trying to add user with username: {Username}", addUserDto.Username);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while trying to add user with username: {Username}",
+                LogSanitizer.Clean(addUserDto.Username));
 
             return Result<UserDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
@@ -551,13 +557,12 @@ public partial class UserRepository(
 
                 await context.SaveChangesAsync();
 
+                // Saving an account always lifts its login lockouts. Changes that affect its access also end its
+                // sessions; only that is conditional, on what the admin changed.
+                sessionService.ClearAllUserLoginRetries(id);
                 if (shouldInvalidateSessions)
                 {
                     sessionService.DeleteUserEntries(id);
-                }
-                else
-                {
-                    sessionService.ClearAllUserLoginRetries(id);
                 }
 
                 return Result.Success();
