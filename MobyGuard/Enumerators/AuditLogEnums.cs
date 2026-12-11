@@ -27,7 +27,8 @@ public class AuditLogEnums
         Webhook_Tested = 20,
         Retention_Policy_Created = 21,
         Retention_Policy_Updated = 22,
-        Retention_Policy_Deleted = 23
+        Retention_Policy_Deleted = 23,
+        Tag_Deleted = 24
     }
 
     public enum SearchBy

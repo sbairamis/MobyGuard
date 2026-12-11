@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
+using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
@@ -523,6 +524,85 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         Assert.Null(statusAfterAck.LastDeletedAt);
         Assert.NotNull(statusAfterAck.LastAcknowledgedAt);
         Assert.Equal("Admin", statusAfterAck.LastAcknowledgedBy);
+    }
+
+    [Fact]
+    public async Task ReceiveWebhookEvents_RecordsDeletesMadeOutsideMobyGuard_InTheShapeTheRegistrySendsThem()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var subscription = await adminClient.PostAsJsonAsync(
+            "/api/v1/WebhookSubscription",
+            new SaveWebhookSubscriptionDto
+            {
+                Name = "Deletes",
+                Provider = "Slack",
+                TargetUrl = "https://hooks.slack.com/services/T1/B2/S3",
+                RepositoryPattern = "*",
+                NotifyOnDelete = true,
+                IsEnabled = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, subscription.StatusCode);
+        _factory.OutboundWebhookHandler.Reset();
+
+        var webhookClient = _factory.CreateClient();
+        webhookClient.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+        const string imageDigest = "sha256:9a02d613f3a6d99870f9a9dd74a8cd2fe7cd1e61ff8d0b44381464e26b8b8d0d";
+
+        // registry:2 and registry:3 both send these one event per request, with no media type or size:
+        // `crane delete repo@digest` sends the digest, then one tag-only event per tag the image carried.
+        RegistryEventItemDto DeleteEvent(string id, string requestId, string? digest = null, string? tag = null) => new()
+        {
+            Id = id,
+            Action = "delete",
+            Target = new RegistryEventTargetDto { Repository = "team-a/demo-app", Digest = digest ?? string.Empty, Tag = tag ?? string.Empty, MediaType = string.Empty },
+            Request = new RegistryEventRequestDto { Id = requestId, Method = "DELETE", Addr = "198.51.100.9:40000" },
+            Actor = new RegistryEventActorDto { Name = "ci-bot" }
+        };
+
+        foreach (var ev in new[]
+                 {
+                     DeleteEvent("evt-1", "req-digest", digest: imageDigest),
+                     DeleteEvent("evt-2", "req-digest", tag: "v1.0.0"),
+                     DeleteEvent("evt-3", "req-digest", tag: "latest"),
+                     // registry:3 only: deleting a tag by name removes the tag and leaves the image.
+                     DeleteEvent("evt-4", "req-tag", tag: "v2.0.0")
+                 })
+        {
+            var res = await webhookClient.PostAsJsonAsync(
+                "/api/v1/Registry/events",
+                new RegistryEventEnvelopeDto { Events = [ev] },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            var body = await res.Content.ReadFromJsonAsync<RegistryWebhookResultDto>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(1, body!.ProcessedEvents);
+        }
+
+        var auditLogs = await adminClient.GetFromJsonAsync<PagedResponse<List<AuditLog>>>(
+            "/api/v1/AuditLog?PageNumber=1&PageSize=50",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(auditLogs);
+        var imageDelete = Assert.Single(auditLogs.Data, l => l.Description == nameof(AuditLogEnums.Description.Manifest_Deleted));
+        Assert.Equal(($"team-a/demo-app:{imageDigest}", "ci-bot", "198.51.100.9"), (imageDelete.Repository, imageDelete.Username, imageDelete.ClientIp));
+        Assert.Contains(auditLogs.Data, l => l.Description == nameof(AuditLogEnums.Description.Tag_Deleted)
+                                             && l.Repository == "team-a/demo-app:v1.0.0" && l.Details.Contains(imageDigest));
+        Assert.Contains(auditLogs.Data, l => l.Description == nameof(AuditLogEnums.Description.Tag_Deleted)
+                                             && l.Repository == "team-a/demo-app:latest" && l.Details.Contains(imageDigest));
+        Assert.Contains(auditLogs.Data, l => l.Description == nameof(AuditLogEnums.Description.Tag_Deleted)
+                                             && l.Repository == "team-a/demo-app:v2.0.0" && l.Details.Contains("was not deleted"));
+
+        // Only the deleted image leaves anything for garbage collection to free.
+        var gc = await adminClient.GetFromJsonAsync<RegistryGarbageCollectionStatusDto>(
+            "/api/v1/Registry/garbage-collection",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(1, gc!.PendingDeletedManifestsCount);
+
+        // One notification for the image (not one more per tag it carried) and one for the separate tag delete.
+        var deliveries = _factory.OutboundWebhookHandler.ReceivedRequests;
+        Assert.Equal(2, deliveries.Count);
+        Assert.Contains(deliveries, d => d.Body.Contains(imageDigest));
+        Assert.Contains(deliveries, d => d.Body.Contains("team-a/demo-app:v2.0.0"));
+        Assert.DoesNotContain(deliveries, d => d.Body.Contains(":v1.0.0") || d.Body.Contains(":latest"));
     }
 
     [Fact]
