@@ -1,8 +1,8 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Microsoft.IdentityModel.Tokens;
 
 namespace Tests;
 
@@ -392,7 +392,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
         try
         {
-            var payloadJson = Base64UrlEncoder.Decode(parts[1]);
+            var payloadJson = Base64Url.DecodeFromChars(parts[1]);
             using var doc = JsonDocument.Parse(payloadJson);
             if (doc.RootElement.TryGetProperty("sub", out var subProp) && subProp.GetString() is { Length: > 0 } sub)
             {

@@ -1,9 +1,9 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 using MobyGuard.Configuration;
 using MobyGuard.Database.Dtos.TokenDtos;
 
@@ -11,6 +11,9 @@ namespace MobyGuard.Auth;
 
 public sealed class RegistryTokenSigner : IDisposable
 {
+    /// <summary>JWS algorithm name for ECDSA P-256 with SHA-256 (RFC 7518, section 3.1).</summary>
+    internal const string EcdsaSha256Algorithm = "ES256";
+
     private const string Base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
     private readonly RegistryTokenOptions _options;
@@ -71,7 +74,7 @@ public sealed class RegistryTokenSigner : IDisposable
         var header = new Dictionary<string, object>
         {
             ["typ"] = "JWT",
-            ["alg"] = SecurityAlgorithms.EcdsaSha256,
+            ["alg"] = EcdsaSha256Algorithm,
             ["kid"] = _keyId,
             ["x5c"] = new[] { _certBase64Der }
         };
@@ -91,8 +94,8 @@ public sealed class RegistryTokenSigner : IDisposable
             ["access"] = accessEntries
         };
 
-        var headerBase64 = Base64UrlEncoder.Encode(JsonSerializer.SerializeToUtf8Bytes(header));
-        var payloadBase64 = Base64UrlEncoder.Encode(JsonSerializer.SerializeToUtf8Bytes(payload));
+        var headerBase64 = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(header));
+        var payloadBase64 = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(payload));
         var signingInput = $"{headerBase64}.{payloadBase64}";
 
         var signatureBytes = _privateKey.SignData(
@@ -100,7 +103,7 @@ public sealed class RegistryTokenSigner : IDisposable
             HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-        var signatureBase64 = Base64UrlEncoder.Encode(signatureBytes);
+        var signatureBase64 = Base64Url.EncodeToString(signatureBytes);
 
         return ($"{signingInput}.{signatureBase64}", expiresInSeconds, issuedAt);
     }
@@ -119,10 +122,10 @@ public sealed class RegistryTokenSigner : IDisposable
                     Kty = "EC",
                     Crv = "P-256",
                     Use = "sig",
-                    Alg = SecurityAlgorithms.EcdsaSha256,
+                    Alg = EcdsaSha256Algorithm,
                     Kid = _keyId,
-                    X = Base64UrlEncoder.Encode(parameters.Q.X!),
-                    Y = Base64UrlEncoder.Encode(parameters.Q.Y!),
+                    X = Base64Url.EncodeToString(parameters.Q.X!),
+                    Y = Base64Url.EncodeToString(parameters.Q.Y!),
                     X5c = [_certBase64Der]
                 }
             ]
