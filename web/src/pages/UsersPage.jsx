@@ -22,6 +22,7 @@ export default function UsersPage({ user: currentUser, notify }) {
   const [password, setPassword] = useState('')
   const [userTypeId, setUserTypeId] = useState('')
   const [isActive, setIsActive] = useState(true)
+  const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
 
   async function loadUserTypes() {
@@ -78,6 +79,7 @@ export default function UsersPage({ user: currentUser, notify }) {
     const defaultRole = userTypes.find((t) => t.type === 'User') || userTypes[0]
     setUserTypeId(defaultRole ? String(defaultRole.id) : '2')
     setIsActive(true)
+    setDescription('')
     setModalMode('add')
   }
 
@@ -86,6 +88,7 @@ export default function UsersPage({ user: currentUser, notify }) {
     setUsername(u.username)
     setUserTypeId(String(u.userTypeId))
     setIsActive(u.isActive)
+    setDescription(u.description || '')
     setModalMode('edit')
   }
 
@@ -103,14 +106,16 @@ export default function UsersPage({ user: currentUser, notify }) {
         await api.post('/api/v1/User', {
           username: username.trim(),
           password,
-          userTypeId: Number(userTypeId)
+          userTypeId: Number(userTypeId),
+          description: description.trim()
         })
         notify(`User "${username}" created.`, 'ok')
       } else if (modalMode === 'edit') {
         await api.put(`/api/v1/User/${selectedUser.id}`, {
           username: username.trim(),
           userTypeId: Number(userTypeId),
-          isActive
+          isActive,
+          description: description.trim()
         })
         notify(`User "${username}" updated.`, 'ok')
       } else if (modalMode === 'password') {
@@ -263,7 +268,10 @@ export default function UsersPage({ user: currentUser, notify }) {
                 users.map((u) => (
                   <tr key={u.id}>
                     <td className="mono muted">#{u.id}</td>
-                    <td><b>{u.username}</b></td>
+                    <td>
+                      <b>{u.username}</b>
+                      {u.description && <div className="muted user-description">{u.description}</div>}
+                    </td>
                     <td>
                       <span className={`badge ${
                         u.userType === 'Admin' ? 'accent' : u.userType === 'Service' ? 'purple' : 'info'
@@ -396,6 +404,17 @@ export default function UsersPage({ user: currentUser, notify }) {
                     </select>
                   </label>
                 </div>
+
+                <label className="field">
+                  Description <span className="field-optional">(optional)</span>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                  />
+                </label>
 
                 {modalMode === 'add' && (
                   <label className="field">

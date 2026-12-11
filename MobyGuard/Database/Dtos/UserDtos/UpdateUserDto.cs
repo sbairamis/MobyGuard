@@ -10,4 +10,7 @@ public class UpdateUserDto
     public int UserTypeId { get; set; }
 
     public bool IsActive { get; set; }
+
+    /// <summary>Optional, at most 500 characters. Null leaves it unchanged; an empty string clears it.</summary>
+    public string? Description { get; set; }
 }

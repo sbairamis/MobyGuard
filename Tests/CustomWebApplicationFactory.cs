@@ -73,8 +73,14 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     public FakeDockerRegistryHandler RegistryHandler { get; } = new();
     public FakeOutboundWebhookHandler OutboundWebhookHandler { get; } = new();
 
+    /// <summary>Waits for notifications queued by earlier requests to reach <see cref="OutboundWebhookHandler"/>.</summary>
+    public Task WaitForOutboundWebhooksAsync()
+        => Services.GetRequiredService<OutboundWebhookQueue>().WaitUntilIdleAsync(TimeSpan.FromSeconds(30));
+
     public async Task ResetDatabaseAsync()
     {
+        // Let the previous test's notifications finish, so they neither land in this test nor write to a reset database.
+        await WaitForOutboundWebhooksAsync();
         RegistryHandler.Reset();
         OutboundWebhookHandler.Reset();
 

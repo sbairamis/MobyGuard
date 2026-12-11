@@ -1,8 +1,8 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Microsoft.IdentityModel.Tokens;
 
 namespace Tests;
 
@@ -19,10 +19,16 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
     private readonly object _lock = new();
     private HashSet<string> _repositories = new(StringComparer.OrdinalIgnoreCase) { "team-a/demo-app", "team-b/secret-app" };
-    private HashSet<string> _demoTags = new(StringComparer.OrdinalIgnoreCase) { "v1.0.0" };
-    private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _demoTags = new(StringComparer.Ordinal) { "v1.0.0" };
+    private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.Ordinal);
+
+    private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
+
+    /// <summary>How long every registry request takes to answer, to stand in for a slow registry.</summary>
+    public TimeSpan ResponseDelay { get; set; } = TimeSpan.Zero;
 
     public int CatalogRequestCount { get; private set; }
+    public List<string> RequestLog { get; } = [];
     public int TagsRequestCount { get; private set; }
     public List<string> CapturedTokenSubjects { get; } = [];
 
@@ -31,11 +37,39 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         lock (_lock)
         {
             _repositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "team-a/demo-app", "team-b/secret-app" };
-            _demoTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "v1.0.0" };
-            _customDemoTagMeta = new Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)>(StringComparer.OrdinalIgnoreCase);
+            _demoTags = new HashSet<string>(StringComparer.Ordinal) { "v1.0.0" };
+            _customDemoTagMeta = new Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)>(StringComparer.Ordinal);
             CatalogRequestCount = 0;
             TagsRequestCount = 0;
             CapturedTokenSubjects.Clear();
+            RequestLog.Clear();
+            _faults.Clear();
+            ResponseDelay = TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>Makes matching requests fail with 503, as a flaky or overloaded registry would.</summary>
+    public void FailRequests(Func<string, bool> pathMatches, HttpMethod? method = null)
+    {
+        lock (_lock)
+        {
+            _faults.Add((method, pathMatches));
+        }
+    }
+
+    public void ClearFaults()
+    {
+        lock (_lock)
+        {
+            _faults.Clear();
+        }
+    }
+
+    public string GetConfigDigest(string tag)
+    {
+        lock (_lock)
+        {
+            return _customDemoTagMeta[tag].ConfigDigest;
         }
     }
 
@@ -65,11 +99,30 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         }
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (ResponseDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(ResponseDelay, cancellationToken);
+        }
+
+        return await SendCoreAsync(request);
+    }
+
+    private Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request)
     {
         RecordTokenSubject(request.Headers.Authorization);
 
         var path = Uri.UnescapeDataString(request.RequestUri?.AbsolutePath ?? string.Empty);
+
+        lock (_lock)
+        {
+            RequestLog.Add($"{request.Method} {path}");
+            if (_faults.Any(f => (f.Method is null || f.Method == request.Method) && f.PathMatches(path)))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+        }
 
         if (request.Method == HttpMethod.Get && path == "/v2/_catalog")
         {
@@ -321,13 +374,14 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             lock (_lock)
             {
                 var found = _customDemoTagMeta.Values.FirstOrDefault(v => string.Equals(v.ConfigDigest, cfgDigest, StringComparison.OrdinalIgnoreCase));
-                if (!string.IsNullOrEmpty(found.CreatedIso))
+                if (found.ConfigDigest is not null)
                 {
+                    // An empty CreatedIso models an image config without a "created" field.
+                    var createdJson = string.IsNullOrEmpty(found.CreatedIso) ? string.Empty : $",\n  \"created\": \"{found.CreatedIso}\"";
                     return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
                         {
                           "architecture": "amd64",
-                          "os": "linux",
-                          "created": "{{found.CreatedIso}}"
+                          "os": "linux"{{createdJson}}
                         }
                         """));
                 }
@@ -352,7 +406,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
         try
         {
-            var payloadJson = Base64UrlEncoder.Decode(parts[1]);
+            var payloadJson = Base64Url.DecodeFromChars(parts[1]);
             using var doc = JsonDocument.Parse(payloadJson);
             if (doc.RootElement.TryGetProperty("sub", out var subProp) && subProp.GetString() is { Length: > 0 } sub)
             {

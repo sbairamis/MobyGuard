@@ -111,7 +111,7 @@ public class WebhookSubscriptionRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while creating webhook subscription '{Name}'.", dto.Name);
+            logger.LogError(ex, "An unexpected error occurred while creating webhook subscription '{Name}'.", LogSanitizer.Clean(dto.Name));
             return Result<WebhookSubscriptionDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }

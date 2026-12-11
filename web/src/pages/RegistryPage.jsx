@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { api, formatBytes, formatDate } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Icon from '../components/Icon'
 
 export default function RegistryPage({ user, notify }) {
@@ -16,6 +16,14 @@ export default function RegistryPage({ user, notify }) {
   const [loadingTags, setLoadingTags] = useState(false)
   const [loadingManifest, setLoadingManifest] = useState(false)
   const [repoError, setRepoError] = useState('')
+
+  // Only the latest request may update the page. On a slow registry an earlier repository's tags or an earlier
+  // tag's manifest can arrive after the one clicked since, and would otherwise show (and offer to delete) the
+  // wrong repository's tags under the selected repository's name.
+  const tagsRequest = useRef(0)
+  const manifestRequest = useRef(0)
+
+  const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
 
   const host = window.location.host || 'registry.yourcompany.com'
   const isAdmin = user?.userType === 'Admin'
@@ -60,27 +68,33 @@ export default function RegistryPage({ user, notify }) {
   }
 
   async function selectRepository(repo, forceRefresh = false) {
+    const request = ++tagsRequest.current
+    manifestRequest.current++
     setSelectedRepo(repo)
     setSelectedRef(null)
     setManifest(null)
+    setTagsData(null)
+    setLoadingManifest(false)
     setLoadingTags(true)
     try {
       const data = await api.get(
         `/api/v1/Registry/tags?repositoryName=${encodeURIComponent(repo.name)}${forceRefresh ? '&refresh=true' : ''}`
       )
+      if (request !== tagsRequest.current) return
       setTagsData(data)
       if (data?.tags?.length > 0) {
         const preferred = data.tags.includes('latest') ? 'latest' : data.tags[0]
         selectTagOrDigest(repo.name, preferred)
       }
     } catch (err) {
-      notify(err.message, 'err')
+      if (request === tagsRequest.current) notify(err.message, 'err')
     } finally {
-      setLoadingTags(false)
+      if (request === tagsRequest.current) setLoadingTags(false)
     }
   }
 
   async function selectTagOrDigest(repoName, reference, platformDigest = null) {
+    const request = ++manifestRequest.current
     setSelectedRef(reference)
     setLoadingManifest(true)
     try {
@@ -88,12 +102,14 @@ export default function RegistryPage({ user, notify }) {
       const data = await api.get(
         `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(repoName)}&reference=${encodeURIComponent(reference)}${platformQuery}`
       )
+      if (request !== manifestRequest.current) return
       setManifest(data)
     } catch (err) {
+      if (request !== manifestRequest.current) return
       notify(err.message, 'err')
       setManifest(null)
     } finally {
-      setLoadingManifest(false)
+      if (request === manifestRequest.current) setLoadingManifest(false)
     }
   }
 
@@ -163,14 +179,23 @@ export default function RegistryPage({ user, notify }) {
               <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
                 Deleting tags unlinks manifest references in Docker Registry. Run garbage collection on the registry container to reclaim disk blocks.
               </p>
+              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+                Stop pushes first (stop the registry, or set it to read-only mode): blobs uploaded while GC runs can be
+                deleted. Do not add <code>--delete-untagged</code>: it removes unattached signatures and SBOMs, and on
+                registry:2 it also deletes the platform images of every multi-arch tag.
+              </p>
             </div>
             <div className="row" style={{ gap: 8 }}>
-              <button
-                className="sm"
-                onClick={() => copyText(gcStatus.recommendedCommand, 'GC command')}
-              >
-                <Icon name="copy" size={13} /> Copy GC Command
-              </button>
+              {(gcStatus.commands?.length ? gcStatus.commands : [{ registry: 'GC', command: gcStatus.recommendedCommand }]).map((c) => (
+                <button
+                  key={c.registry}
+                  className="sm"
+                  title={c.command}
+                  onClick={() => copyText(c.command, `${c.registry} GC command`)}
+                >
+                  <Icon name="copy" size={13} /> Copy {c.registry} command
+                </button>
+              ))}
               {isAdmin && (
                 <button className="primary sm" onClick={handleAcknowledgeGc}>
                   Mark GC Completed
@@ -227,6 +252,13 @@ export default function RegistryPage({ user, notify }) {
                       {repo.canPull && <span className="badge info">pull</span>}
                       {repo.canPush && <span className="badge ok">push</span>}
                       {repo.canDelete && <span className="badge err">delete</span>}
+                      <span
+                        className="pull-count"
+                        aria-label={`${repo.pullCount} pulls`}
+                        title={`${repo.pullCount.toLocaleString()} pulls${repo.lastPulledAt ? `, last ${formatDate(repo.lastPulledAt)}` : ''}. ${PULL_COUNT_HINT}`}
+                      >
+                        <Icon name="download" size={12} /> {formatCount(repo.pullCount)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -271,6 +303,15 @@ export default function RegistryPage({ user, notify }) {
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
                     <Icon name="tag" size={14} />
                     <span className="mono" style={{ fontWeight: 600 }}>{tag}</span>
+                    {tagPulls[tag] && (
+                      <span
+                        className="pull-count"
+                        aria-label={`${tagPulls[tag].pullCount} pulls`}
+                        title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
+                      >
+                        <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
+                      </span>
+                    )}
                   </div>
                   <div className="row" style={{ gap: 4 }} onClick={(e) => e.stopPropagation()}>
                     <button
@@ -358,6 +399,17 @@ export default function RegistryPage({ user, notify }) {
                   <div className="meta-label">Created</div>
                   <div style={{ fontSize: 13, marginTop: 3 }}>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
                 </div>
+                {tagsData?.tags?.includes(manifest.reference) && (
+                  <div className="meta-card" title={PULL_COUNT_HINT}>
+                    <div className="meta-label">Pulls of this tag</div>
+                    <div style={{ fontSize: 13, marginTop: 3 }}>
+                      {(tagPulls[manifest.reference]?.pullCount || 0).toLocaleString()}
+                      {tagPulls[manifest.reference] && (
+                        <span className="muted"> · last {formatDate(tagPulls[manifest.reference].lastPulledAt)}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {manifest.layers?.length > 0 && (
                   <div className="meta-card">
                     <div className="meta-label">Layers</div>

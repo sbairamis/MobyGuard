@@ -7,6 +7,7 @@ using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
 using MobyGuard.Services;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Repos;
 
@@ -233,7 +234,11 @@ public partial class RepositoryPermissionRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while adding repository permission for target {UserId}/{UsernamePattern}", dto.UserId, dto.UsernamePattern);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while adding repository permission for target {UserId}/{UsernamePattern}",
+                dto.UserId,
+                LogSanitizer.Clean(dto.UsernamePattern));
 
             return Result<RepositoryPermissionDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }

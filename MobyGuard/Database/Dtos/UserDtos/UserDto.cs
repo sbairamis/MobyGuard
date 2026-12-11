@@ -5,6 +5,7 @@ public class UserDto
     public int Id { get; set; }
     public string Username { get; set; } = string.Empty;
     public bool IsActive { get; set; }
+    public string Description { get; set; } = string.Empty;
     public DateTime LastLogin { get; set; }
     public int UserTypeId { get; set; }
     public string UserType { get; set; } = string.Empty;

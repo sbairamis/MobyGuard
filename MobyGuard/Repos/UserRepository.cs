@@ -267,7 +267,10 @@ public partial class UserRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while trying to authenticate user: {Username}", loginBodyDto.Username);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while trying to authenticate user: {Username}",
+                LogSanitizer.Clean(loginBodyDto.Username));
 
             return Result<LoginResponseDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
@@ -364,6 +367,11 @@ public partial class UserRepository(
                 return Result<UserDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidUsername);
             }
 
+            if (!TryNormalizeDescription(addUserDto.Description, out var description))
+            {
+                return Result<UserDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidUserDescription);
+            }
+
             await UserMutationLock.WaitAsync();
             try
             {
@@ -393,6 +401,7 @@ public partial class UserRepository(
                     Password = PasswordHasher.Hash(addUserDto.Password, salt),
                     Salt = salt,
                     IsActive = true,
+                    Description = description,
                     UserTypeId = userType.Id,
                     CreatedAt = DateTime.UtcNow,
                     UpdatedAt = DateTime.UtcNow
@@ -407,7 +416,7 @@ public partial class UserRepository(
                     AuditLogEnums.Description.User_Created,
                     target: user.Username,
                     targetUserId: user.Id,
-                    details: AuditService.Describe(("role", userType.Type)));
+                    details: AuditService.Describe(("role", userType.Type), ("description", user.Description)));
 
                 await context.SaveChangesAsync();
                 await transaction.CommitAsync();
@@ -417,6 +426,7 @@ public partial class UserRepository(
                     Id = user.Id,
                     Username = user.Username,
                     IsActive = user.IsActive,
+                    Description = user.Description,
                     LastLogin = user.LastLogin,
                     UserTypeId = user.UserTypeId,
                     UserType = userType.Type,
@@ -431,7 +441,10 @@ public partial class UserRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while trying to add user with username: {Username}", addUserDto.Username);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while trying to add user with username: {Username}",
+                LogSanitizer.Clean(addUserDto.Username));
 
             return Result<UserDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
@@ -495,6 +508,13 @@ public partial class UserRepository(
                     return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidUsername);
                 }
 
+                // Leaving the description out keeps it, so API clients written before it existed do not erase it.
+                var description = user.Description;
+                if (updateUserDto.Description is not null && !TryNormalizeDescription(updateUserDto.Description, out description))
+                {
+                    return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidUserDescription);
+                }
+
                 if (await IsUsernameTakenAsync(normalizedUsername, user.Id))
                 {
                     return Result.Failure(RepositoryStatus.Conflict, ResponseMessages.UserExists);
@@ -517,9 +537,11 @@ public partial class UserRepository(
                 var changeDetails = AuditService.Diff(
                     ("username", user.Username, normalizedUsername),
                     ("role", roleNames.GetValueOrDefault(user.UserTypeId), newRoleName),
-                    ("isActive", user.IsActive, updateUserDto.IsActive));
+                    ("isActive", user.IsActive, updateUserDto.IsActive),
+                    ("description", user.Description, description));
 
                 user.Username = normalizedUsername;
+                user.Description = description;
                 user.UserTypeId = updateUserDto.UserTypeId;
                 user.IsActive = updateUserDto.IsActive;
                 user.UpdatedAt = DateTime.UtcNow;
@@ -535,13 +557,12 @@ public partial class UserRepository(
 
                 await context.SaveChangesAsync();
 
+                // Saving an account always lifts its login lockouts. Changes that affect its access also end its
+                // sessions; only that is conditional, on what the admin changed.
+                sessionService.ClearAllUserLoginRetries(id);
                 if (shouldInvalidateSessions)
                 {
                     sessionService.DeleteUserEntries(id);
-                }
-                else
-                {
-                    sessionService.ClearAllUserLoginRetries(id);
                 }
 
                 return Result.Success();
@@ -748,11 +769,21 @@ public partial class UserRepository(
         }
     }
 
+    internal const int MaxDescriptionLength = 500;
+
+    /// <summary>Trims the description; null becomes empty. Fails when it is longer than <see cref="MaxDescriptionLength"/>.</summary>
+    internal static bool TryNormalizeDescription(string? raw, out string description)
+    {
+        description = raw?.Trim() ?? string.Empty;
+        return description.Length <= MaxDescriptionLength;
+    }
+
     private readonly Expression<Func<User, UserDto>> ToUserDto = user => new UserDto
     {
         Id = user.Id,
         Username = user.Username,
         IsActive = user.IsActive,
+        Description = user.Description,
         LastLogin = user.LastLogin,
         UserTypeId = user.UserTypeId,
         UserType = user.UserType!.Type,

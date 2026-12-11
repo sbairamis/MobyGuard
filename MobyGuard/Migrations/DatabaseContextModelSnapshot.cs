@@ -80,6 +80,34 @@ namespace MobyGuard.Migrations
                     b.ToTable("AuditLogs");
                 });
 
+            modelBuilder.Entity("MobyGuard.Database.Models.ImagePullCount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("LastPulledAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PullCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Repository")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Repository", "Reference")
+                        .IsUnique();
+
+                    b.ToTable("ImagePullCounts");
+                });
+
             modelBuilder.Entity("MobyGuard.Database.Models.RepositoryPermission", b =>
                 {
                     b.Property<uint>("Id")
@@ -156,6 +184,9 @@ namespace MobyGuard.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<DateTime?>("NextRunAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ProtectedTagPatterns")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -187,6 +218,10 @@ namespace MobyGuard.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsActive")

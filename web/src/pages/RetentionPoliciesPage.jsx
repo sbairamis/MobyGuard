@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { api, formatDate } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { api, formatDate, formatErrorMessage } from '../api'
 import Icon from '../components/Icon'
 
 export default function RetentionPoliciesPage({ notify }) {
@@ -22,7 +22,9 @@ export default function RetentionPoliciesPage({ notify }) {
   const [saving, setSaving] = useState(false)
 
   const [runningId, setRunningId] = useState(null)
+  const [runProgress, setRunProgress] = useState(null)
   const [executionReport, setExecutionReport] = useState(null)
+  const mounted = useRef(true)
 
   async function loadPolicies() {
     setLoading(true)
@@ -37,8 +39,65 @@ export default function RetentionPoliciesPage({ notify }) {
   }
 
   useEffect(() => {
+    mounted.current = true
     loadPolicies()
+    resumeRunningRun()
+    return () => {
+      mounted.current = false
+    }
   }, [])
+
+  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
+  async function resumeRunningRun() {
+    try {
+      const runs = await api.get('/api/v1/RetentionPolicy/runs')
+      const running = (runs || []).find((r) => r.status === 'Running')
+      if (running) await followRun(running)
+    } catch {
+      // The list of runs is a convenience; the policies table still loads without it.
+    }
+  }
+
+  // The server answers "Run Now" at once and runs the policy in the background; poll until it has finished.
+  async function waitForRun(run) {
+    let current = run
+    while (current.status === 'Running') {
+      if (!mounted.current) return null
+      setRunProgress({ processed: current.repositoriesProcessed, total: current.repositoriesTotal })
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      current = await api.get(`/api/v1/RetentionPolicy/runs/${current.runId}`)
+    }
+    return current
+  }
+
+  async function followRun(run) {
+    setRunningId(run.policyId)
+    try {
+      const finished = await waitForRun(run)
+      if (!finished || !mounted.current) return
+      if (finished.status === 'Failed') {
+        throw new Error(formatErrorMessage(finished.error))
+      }
+      const report = finished.result
+      setExecutionReport(report)
+      const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
+      if (!report.dryRun) {
+        notify(
+          `Executed "${report.policyName}": deleted ${report.deletedDigestsCount} image(s) (${report.deletedTagsCount} tag(s))` +
+            (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
+          problems > 0 ? 'err' : 'ok'
+        )
+        await loadPolicies()
+      }
+    } catch (err) {
+      if (mounted.current) notify(err.message, 'err')
+    } finally {
+      if (mounted.current) {
+        setRunningId(null)
+        setRunProgress(null)
+      }
+    }
+  }
 
   useEffect(() => {
     if (!modalOpen && !executionReport) return
@@ -124,18 +183,15 @@ export default function RetentionPoliciesPage({ notify }) {
       return
     }
     setRunningId(policy.id)
+    let run
     try {
-      const report = await api.post(`/api/v1/RetentionPolicy/${policy.id}/run?dryRun=${dryRun}`)
-      setExecutionReport(report)
-      if (!dryRun) {
-        notify(`Executed "${policy.name}": deleted ${report.deletedTagsCount} tag(s) (${report.deletedDigestsCount} digest(s)).`, 'ok')
-        await loadPolicies()
-      }
+      run = await api.post(`/api/v1/RetentionPolicy/${policy.id}/run?dryRun=${dryRun}`)
     } catch (err) {
       notify(err.message, 'err')
-    } finally {
       setRunningId(null)
+      return
     }
+    await followRun(run)
   }
 
   const filteredPolicies = policies.filter((p) => {
@@ -252,7 +308,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     <td>
                       <div className="row" style={{ gap: 6 }}>
                         {p.keepLastCount != null && (
-                          <span className="badge info">Keep last {p.keepLastCount}</span>
+                          <span className="badge info">Keep last {p.keepLastCount} {p.keepLastCount === 1 ? 'image' : 'images'}</span>
                         )}
                         {p.maxAgeDays != null && (
                           <span className="badge accent">Max age {p.maxAgeDays}d</span>
@@ -268,6 +324,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     </td>
                     <td>
                       {p.runIntervalHours ? (
+                        <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
                         <span className="badge purple">
                           {p.runIntervalHours === 1
                             ? 'Hourly'
@@ -279,6 +336,10 @@ export default function RetentionPoliciesPage({ notify }) {
                                   ? 'Monthly'
                                   : `Every ${p.runIntervalHours}h`}
                         </span>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {p.isEnabled && p.nextRunAt ? `Next: ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
+                        </span>
+                        </div>
                       ) : (
                         <span className="muted">Manual Only</span>
                       )}
@@ -303,7 +364,14 @@ export default function RetentionPoliciesPage({ notify }) {
                           title="Dry-Run Preview (no deletions)"
                           onClick={() => handleRunPolicy(p, true)}
                         >
-                          {runningId === p.id ? <span className="spin" /> : 'Dry-Run'}
+                          {runningId === p.id ? (
+                            <>
+                              <span className="spin" />
+                              {runProgress?.total > 0 && ` ${runProgress.processed}/${runProgress.total}`}
+                            </>
+                          ) : (
+                            'Dry-Run'
+                          )}
                         </button>
                         <button
                           className="primary sm"
@@ -367,7 +435,7 @@ export default function RetentionPoliciesPage({ notify }) {
 
             <div className="form-grid-2">
               <label className="field">
-                Keep Last N Tags (Optional)
+                Keep Last N Images (Optional)
                 <input
                   type="number"
                   min={1}
@@ -375,7 +443,10 @@ export default function RetentionPoliciesPage({ notify }) {
                   onChange={(e) => setKeepLastCount(e.target.value)}
                   placeholder="e.g. 10"
                 />
-                <span className="field-hint">Keep the newest N non-protected tags per repository.</span>
+                <span className="field-hint">
+                  Always keep the newest N images per repository. An image counts once however many tags it has;
+                  protected images do not use up a slot.
+                </span>
               </label>
 
               <label className="field">
@@ -387,12 +458,18 @@ export default function RetentionPoliciesPage({ notify }) {
                   onChange={(e) => setMaxAgeDays(e.target.value)}
                   placeholder="e.g. 30"
                 />
-                <span className="field-hint">Delete non-protected tags older than X days.</span>
+                <span className="field-hint">
+                  Delete non-protected images older than X days. With Keep Last set, the newest N are kept even when older.
+                </span>
               </label>
             </div>
+            <span className="field-hint">
+              Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
+              written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+            </span>
 
             <label className="field">
-              Protected Tag Patterns (Comma-Separated)
+              Protected Tag Patterns
               <input
                 type="text"
                 value={protectedTagPatterns}
@@ -400,7 +477,8 @@ export default function RetentionPoliciesPage({ notify }) {
                 placeholder="latest,prod*,v*"
               />
               <span className="field-hint">
-                Tags matching these patterns (and any shared digests they reference) are never deleted.
+                Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
+                spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
               </span>
             </label>
 
@@ -463,14 +541,32 @@ export default function RetentionPoliciesPage({ notify }) {
               <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
               <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
               <span className="badge err">
-                {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedTagsCount} tag(s) ({executionReport.deletedDigestsCount} digest(s))
+                {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedDigestsCount} image(s) ({executionReport.deletedTagsCount} tag(s))
               </span>
               {executionReport.skippedSharedDigestTagsCount > 0 && (
                 <span className="badge accent">
                   Skipped (Shared Digest): {executionReport.skippedSharedDigestTagsCount}
                 </span>
               )}
+              {executionReport.skippedRepositoriesCount > 0 && (
+                <span className="badge warn">
+                  Skipped Repos (registry errors): {executionReport.skippedRepositoriesCount}
+                </span>
+              )}
+              {executionReport.failedDeletionsCount > 0 && (
+                <span className="badge warn">
+                  Failed Deletions: {executionReport.failedDeletionsCount}
+                </span>
+              )}
             </div>
+
+            {executionReport.skippedRepositoriesCount > 0 && (
+              <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+                Some tags could not be read from the registry. Those repositories were left untouched, because deleting
+                without a complete picture could remove protected or recent tags that share an image. Run the policy
+                again once the registry is healthy.
+              </p>
+            )}
 
             <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
               <table>
@@ -491,14 +587,16 @@ export default function RetentionPoliciesPage({ notify }) {
                   ) : (
                     executionReport.items.map((item, idx) => (
                       <tr key={idx}>
-                        <td><code>{item.repository}:{item.tag}</code></td>
+                        <td><code>{item.tag ? `${item.repository}:${item.tag}` : item.repository}</code></td>
                         <td className="mono muted">{item.digest ? `${item.digest.slice(0, 19)}…` : '—'}</td>
                         <td className="muted">{formatDate(item.createdAt)}</td>
                         <td>
                           <span className={`badge ${
                             item.action === 'Deleted' || item.action === 'WouldDelete'
                               ? 'err'
-                              : item.action === 'SkippedSharedDigest'
+                              : item.action === 'Error'
+                                ? 'warn'
+                                : item.action === 'SkippedSharedDigest'
                                 ? 'accent'
                                 : 'ok'
                           }`}>

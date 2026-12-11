@@ -7,6 +7,7 @@ const ERROR_MESSAGES = {
   _tooManyRequests: 'Too many failed login attempts. Please wait 30 minutes.',
   _userNotFound: 'User not found.',
   _userAlreadyExists: 'A user with that username already exists.',
+  _invalidUserDescription: 'The description can be at most 500 characters.',
   _invalidUsername: 'Username must be 2–64 characters, start with a letter or number, and contain only letters, numbers, dots (.), underscores (_), or hyphens (-).',
   _cannotDeleteYourself: 'You cannot delete your own account.',
   _cannotChangeOwnTypeOrStatus: 'You cannot demote or deactivate your own admin account.',
@@ -33,7 +34,10 @@ const ERROR_MESSAGES = {
   _registryUpstreamError: 'Could not reach the upstream Docker Registry container. Check RegistryUrl in appsettings.json.',
   _retentionPolicyNotFound: 'Retention policy not found.',
   _retentionPolicyAlreadyExists: 'A retention policy with that name already exists.',
+  _retentionRunInProgress: 'Another retention run is deleting images right now. Try again when it has finished.',
+  _retentionRunNotFound: 'That retention run is no longer available. Its result is in the audit log.',
   _invalidRetentionPolicyRule: 'Specify a policy name and at least one retention rule (Keep Last N Tags >= 1 or Max Age Days >= 1).',
+  _invalidProtectedTagPattern: 'Invalid protected tag pattern. Use tag characters (letters, digits, "_", ".", "-") plus "*" and "?" wildcards, separated by commas or spaces.',
   _webhookSubscriptionNotFound: 'Webhook subscription not found.',
   _webhookSubscriptionAlreadyExists: 'A webhook subscription with that name already exists.',
   _invalidWebhookSubscription: 'Provide a valid name, provider (Slack, Discord, or Teams), public HTTPS URL, and at least one event trigger.',
@@ -114,6 +118,16 @@ export function formatBytes(bytes) {
   const i = Math.floor(Math.log(bytes) / Math.log(1024))
   return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
 }
+
+const compactNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+
+export function formatCount(n) {
+  return compactNumber.format(n || 0)
+}
+
+export const PULL_COUNT_HINT =
+  'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
+  'A pull that finds the image already up to date, and update checks, are not counted.'
 
 export function formatDate(iso) {
   if (!iso) return '—'

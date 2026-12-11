@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -16,6 +17,7 @@ using MobyGuard.Database.Dtos.TokenDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Services;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Repos;
 
@@ -25,7 +27,7 @@ public partial class RegistryRepository(
     IHttpClientFactory httpClientFactory,
     IMemoryCache cache,
     IOptions<RegistryTokenOptions> registryOptions,
-    OutboundWebhookDispatcher webhookDispatcher,
+    OutboundWebhookQueue webhookQueue,
     AuditService audit,
     ILogger<RegistryRepository> logger)
 {
@@ -81,90 +83,13 @@ public partial class RegistryRepository(
                 return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
             }
 
-            if (forceRefresh)
+            var catalog = await LoadCatalogAsync(forceRefresh);
+            if (catalog.Status != RepositoryStatus.Success || catalog.Data is null)
             {
-                cache.Remove(CatalogCacheKey);
+                return Result<List<RegistryRepositoryDto>>.Failure(catalog.Status, catalog.ResponseMessage);
             }
 
-            if (!cache.TryGetValue(CatalogCacheKey, out IReadOnlyList<string>? allRepoNames) || allRepoNames is null)
-            {
-                await CatalogLock.WaitAsync();
-                try
-                {
-                    if (forceRefresh || !cache.TryGetValue(CatalogCacheKey, out allRepoNames) || allRepoNames is null)
-                    {
-                        using var client = CreateRegistryClient([
-                            new RegistryAccessEntryDto
-                            {
-                                Type = "registry",
-                                Name = "catalog",
-                                Actions = ["*"]
-                            }
-                        ]);
-
-                        var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        string? nextUrl = "/v2/_catalog?n=100";
-                        const int maxPages = 1000;
-                        var pagesFetched = 0;
-
-                        while (!string.IsNullOrEmpty(nextUrl) && pagesFetched < maxPages)
-                        {
-                            pagesFetched++;
-                            using var response = await client.GetAsync(nextUrl);
-
-                            if (!response.IsSuccessStatusCode)
-                            {
-                                logger.LogWarning("Upstream Docker Registry returned {StatusCode} on {Url}", response.StatusCode, nextUrl);
-                                return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-                            }
-
-                            await using var stream = await response.Content.ReadAsStreamAsync();
-                            using var doc = await JsonDocument.ParseAsync(stream);
-
-                            var pageCount = 0;
-                            string? lastRepoInPage = null;
-
-                            if (doc.RootElement.TryGetProperty("repositories", out var reposElement)
-                                && reposElement.ValueKind == JsonValueKind.Array)
-                            {
-                                foreach (var item in reposElement.EnumerateArray())
-                                {
-                                    var repoName = item.GetString();
-                                    if (string.IsNullOrWhiteSpace(repoName))
-                                    {
-                                        continue;
-                                    }
-
-                                    fetchedRepos.Add(repoName);
-                                    lastRepoInPage = repoName;
-                                    pageCount++;
-                                }
-                            }
-
-                            var linkNext = ExtractNextLink(response.Headers);
-                            if (!string.IsNullOrEmpty(linkNext))
-                            {
-                                nextUrl = linkNext;
-                            }
-                            else if (pageCount >= 100 && !string.IsNullOrEmpty(lastRepoInPage))
-                            {
-                                nextUrl = $"/v2/_catalog?n=100&last={Uri.EscapeDataString(lastRepoInPage)}";
-                            }
-                            else
-                            {
-                                nextUrl = null;
-                            }
-                        }
-
-                        allRepoNames = fetchedRepos.ToList();
-                        cache.Set(CatalogCacheKey, allRepoNames, CatalogCacheDuration);
-                    }
-                }
-                finally
-                {
-                    CatalogLock.Release();
-                }
-            }
+            var allRepoNames = catalog.Data;
 
             var searchFilter = search?.Trim();
             var repositories = new List<RegistryRepositoryDto>();
@@ -191,6 +116,23 @@ public partial class RegistryRepository(
                 });
             }
 
+            var repositoryNames = repositories.Select(r => r.Name).ToList();
+            var pullTotals = await context.ImagePullCounts
+                .AsNoTracking()
+                .Where(p => repositoryNames.Contains(p.Repository))
+                .GroupBy(p => p.Repository)
+                .Select(g => new { Repository = g.Key, PullCount = g.Sum(p => p.PullCount), LastPulledAt = g.Max(p => p.LastPulledAt) })
+                .ToDictionaryAsync(t => t.Repository, StringComparer.Ordinal);
+
+            foreach (var repository in repositories)
+            {
+                if (pullTotals.TryGetValue(repository.Name, out var totals))
+                {
+                    repository.PullCount = totals.PullCount;
+                    repository.LastPulledAt = totals.LastPulledAt;
+                }
+            }
+
             return Result<List<RegistryRepositoryDto>>.Success(
                 repositories.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList());
         }
@@ -203,6 +145,117 @@ public partial class RegistryRepository(
         {
             logger.LogError(ex, "An unexpected error occurred while listing registry repositories for user {CallerId}", callerId);
             return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    /// <summary>Every repository in the registry catalog (unfiltered), cached briefly.</summary>
+    private async Task<Result<IReadOnlyList<string>>> LoadCatalogAsync(bool forceRefresh)
+    {
+        if (forceRefresh)
+        {
+            cache.Remove(CatalogCacheKey);
+        }
+
+        if (!cache.TryGetValue(CatalogCacheKey, out IReadOnlyList<string>? allRepoNames) || allRepoNames is null)
+        {
+            await CatalogLock.WaitAsync();
+            try
+            {
+                if (forceRefresh || !cache.TryGetValue(CatalogCacheKey, out allRepoNames) || allRepoNames is null)
+                {
+                    using var client = CreateRegistryClient([
+                        new RegistryAccessEntryDto
+                        {
+                            Type = "registry",
+                            Name = "catalog",
+                            Actions = ["*"]
+                        }
+                    ]);
+
+                    var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    string? nextUrl = "/v2/_catalog?n=100";
+                    const int maxPages = 1000;
+                    var pagesFetched = 0;
+
+                    while (!string.IsNullOrEmpty(nextUrl) && pagesFetched < maxPages)
+                    {
+                        pagesFetched++;
+                        using var response = await client.GetAsync(nextUrl);
+
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            logger.LogWarning(
+                                "Upstream Docker Registry returned {StatusCode} on {Url}",
+                                response.StatusCode,
+                                LogSanitizer.Clean(nextUrl));
+                            return Result<IReadOnlyList<string>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+                        }
+
+                        await using var stream = await response.Content.ReadAsStreamAsync();
+                        using var doc = await JsonDocument.ParseAsync(stream);
+
+                        var pageCount = 0;
+                        string? lastRepoInPage = null;
+
+                        if (doc.RootElement.TryGetProperty("repositories", out var reposElement)
+                            && reposElement.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in reposElement.EnumerateArray())
+                            {
+                                var repoName = item.GetString();
+                                if (string.IsNullOrWhiteSpace(repoName))
+                                {
+                                    continue;
+                                }
+
+                                fetchedRepos.Add(repoName);
+                                lastRepoInPage = repoName;
+                                pageCount++;
+                            }
+                        }
+
+                        var linkNext = ExtractNextLink(response.Headers);
+                        if (!string.IsNullOrEmpty(linkNext))
+                        {
+                            nextUrl = linkNext;
+                        }
+                        else if (pageCount >= 100 && !string.IsNullOrEmpty(lastRepoInPage))
+                        {
+                            nextUrl = $"/v2/_catalog?n=100&last={Uri.EscapeDataString(lastRepoInPage)}";
+                        }
+                        else
+                        {
+                            nextUrl = null;
+                        }
+                    }
+
+                    allRepoNames = fetchedRepos.ToList();
+                    cache.Set(CatalogCacheKey, allRepoNames, CatalogCacheDuration);
+                }
+            }
+            finally
+            {
+                CatalogLock.Release();
+            }
+        }
+
+        return Result<IReadOnlyList<string>>.Success(allRepoNames);
+    }
+
+    /// <summary>
+    /// The whole catalog for retention, freshly fetched. Retention is run by admins or by the scheduler as
+    /// "system", so it is not filtered by any user's permissions.
+    /// </summary>
+    internal async Task<Result<IReadOnlyList<string>>> GetCatalogForRetentionAsync()
+    {
+        try
+        {
+            return await LoadCatalogAsync(forceRefresh: true);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex, "Unable to reach upstream Docker Registry at {RegistryUrl}", _options.RegistryUrl);
+            return Result<IReadOnlyList<string>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
     }
 
@@ -245,83 +298,43 @@ public partial class RegistryRepository(
                     }
                 ]);
 
-                var allTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                string? nextTagsUrl = $"/v2/{repoName}/tags/list?n=100";
-                const int maxTagPages = 500;
-                var tagPagesFetched = 0;
-
-                while (!string.IsNullOrEmpty(nextTagsUrl) && tagPagesFetched < maxTagPages)
+                (tags, _) = await FetchAllTagsAsync(client, repoName);
+                if (tags is null)
                 {
-                    tagPagesFetched++;
-                    using var response = await client.GetAsync(nextTagsUrl);
-
-                    if (response.StatusCode == HttpStatusCode.NotFound)
-                    {
-                        break;
-                    }
-
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-                    }
-
-                    await using var stream = await response.Content.ReadAsStreamAsync();
-                    using var doc = await JsonDocument.ParseAsync(stream);
-
-                    var pageCount = 0;
-                    string? lastTagInPage = null;
-
-                    if (doc.RootElement.TryGetProperty("tags", out var tagsElement)
-                        && tagsElement.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var item in tagsElement.EnumerateArray())
-                        {
-                            var tag = item.GetString();
-                            if (!string.IsNullOrWhiteSpace(tag))
-                            {
-                                allTags.Add(tag);
-                                lastTagInPage = tag;
-                                pageCount++;
-                            }
-                        }
-                    }
-
-                    var linkNext = ExtractNextLink(response.Headers);
-                    if (!string.IsNullOrEmpty(linkNext))
-                    {
-                        nextTagsUrl = linkNext;
-                    }
-                    else if (pageCount >= 100 && !string.IsNullOrEmpty(lastTagInPage))
-                    {
-                        nextTagsUrl = $"/v2/{repoName}/tags/list?n=100&last={Uri.EscapeDataString(lastTagInPage)}";
-                    }
-                    else
-                    {
-                        nextTagsUrl = null;
-                    }
+                    return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
                 }
 
-                tags = allTags.ToList();
-                tags.Sort(StringComparer.OrdinalIgnoreCase);
                 cache.Set(tagsCacheKey, tags, TagsCacheDuration);
             }
+
+            var pulls = await context.ImagePullCounts
+                .AsNoTracking()
+                .Where(p => p.Repository == repoName)
+                .ToListAsync();
+            var currentTags = tags.ToHashSet(StringComparer.Ordinal);
 
             return Result<RegistryRepositoryTagsDto>.Success(new RegistryRepositoryTagsDto
             {
                 Repository = repoName,
                 Tags = tags,
                 CanPush = canPush,
-                CanDelete = canDelete
+                CanDelete = canDelete,
+                PullCount = pulls.Sum(p => p.PullCount),
+                LastPulledAt = pulls.Count > 0 ? pulls.Max(p => p.LastPulledAt) : null,
+                TagPulls = pulls
+                    .Where(p => currentTags.Contains(p.Reference))
+                    .Select(p => new RegistryTagPullsDto { Tag = p.Reference, PullCount = p.PullCount, LastPulledAt = p.LastPulledAt })
+                    .ToList()
             });
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching tags for {Repository}", repository);
+            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching tags for {Repository}", LogSanitizer.Clean(repository));
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while listing tags for repository {Repository}", repository);
+            logger.LogError(ex, "An unexpected error occurred while listing tags for repository {Repository}", LogSanitizer.Clean(repository));
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -375,7 +388,7 @@ public partial class RegistryRepository(
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
             }
 
-            var response = await client.SendAsync(request);
+            using var response = await client.SendAsync(request);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
@@ -416,43 +429,7 @@ public partial class RegistryRepository(
             if (root.TryGetProperty("manifests", out var manifestsElement) && manifestsElement.ValueKind == JsonValueKind.Array)
             {
                 dto.IsMultiArch = true;
-                foreach (var m in manifestsElement.EnumerateArray())
-                {
-                    var pDigest = m.TryGetProperty("digest", out var dProp) ? dProp.GetString() ?? string.Empty : string.Empty;
-                    var pMedia = m.TryGetProperty("mediaType", out var mProp) ? mProp.GetString() ?? string.Empty : string.Empty;
-                    var pSize = m.TryGetProperty("size", out var sProp) && sProp.TryGetInt64(out var sz) ? sz : 0L;
-                    var arch = string.Empty;
-                    var os = string.Empty;
-                    var variant = string.Empty;
-
-                    if (m.TryGetProperty("platform", out var plat) && plat.ValueKind == JsonValueKind.Object)
-                    {
-                        arch = plat.TryGetProperty("architecture", out var aProp) ? aProp.GetString() ?? string.Empty : string.Empty;
-                        os = plat.TryGetProperty("os", out var oProp) ? oProp.GetString() ?? string.Empty : string.Empty;
-                        variant = plat.TryGetProperty("variant", out var vProp) ? vProp.GetString() ?? string.Empty : string.Empty;
-                    }
-
-                    var isAttestation = string.Equals(arch, "unknown", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(os, "unknown", StringComparison.OrdinalIgnoreCase)
-                        || (string.IsNullOrWhiteSpace(arch) && string.IsNullOrWhiteSpace(os));
-
-                    dto.Platforms.Add(new RegistryPlatformDto
-                    {
-                        Digest = pDigest,
-                        MediaType = pMedia,
-                        Size = pSize,
-                        Architecture = arch,
-                        Os = os,
-                        Variant = variant,
-                        IsAttestation = isAttestation
-                    });
-                }
-
-                dto.Platforms = dto.Platforms
-                    .OrderBy(p => p.IsAttestation)
-                    .ThenBy(p => p.Os, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(p => p.Architecture, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                dto.Platforms = ParsePlatforms(manifestsElement);
 
                 RegistryPlatformDto? targetPlatform = null;
                 if (!string.IsNullOrWhiteSpace(platformDigest))
@@ -466,12 +443,7 @@ public partial class RegistryRepository(
                 }
                 else
                 {
-                    targetPlatform = dto.Platforms.FirstOrDefault(p =>
-                            !p.IsAttestation
-                            && string.Equals(p.Os, "linux", StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(p.Architecture, "amd64", StringComparison.OrdinalIgnoreCase))
-                        ?? dto.Platforms.FirstOrDefault(p => !p.IsAttestation)
-                        ?? dto.Platforms.FirstOrDefault();
+                    targetPlatform = SelectDefaultPlatform(dto.Platforms);
                 }
 
                 if (targetPlatform is not null && !string.IsNullOrWhiteSpace(targetPlatform.Digest))
@@ -512,12 +484,20 @@ public partial class RegistryRepository(
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching manifest {Repository}:{Reference}", repository, reference);
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while fetching manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while fetching manifest {Repository}:{Reference}", repository, reference);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while fetching manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -551,78 +531,127 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.Forbidden, ResponseMessages.RegistryRepositoryAccessDenied);
             }
 
-            using var client = CreateRegistryClient([
-                new RegistryAccessEntryDto
-                {
-                    Type = "repository",
-                    Name = repoName,
-                    Actions = ["pull", "delete"]
-                }
-            ]);
-
-            var digest = refTrimmed;
-
-            if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-            {
-                using var headReq = new HttpRequestMessage(HttpMethod.Head, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(refTrimmed)}");
-                foreach (var accept in ManifestAcceptHeaders)
-                {
-                    headReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-                }
-
-                var headRes = await client.SendAsync(headReq);
-                if (headRes.StatusCode == HttpStatusCode.NotFound)
-                {
-                    return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
-                }
-
-                if (!headRes.IsSuccessStatusCode
-                    || !headRes.Headers.TryGetValues("Docker-Content-Digest", out var digestValues)
-                    || string.IsNullOrWhiteSpace(digestValues.FirstOrDefault()))
-                {
-                    return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-                }
-
-                digest = digestValues.First();
-            }
-
-            var deleteRes = await client.DeleteAsync($"/v2/{repoName}/manifests/{Uri.EscapeDataString(digest)}");
-
-            if (deleteRes.StatusCode == HttpStatusCode.NotFound)
-            {
-                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
-            }
-
-            if (!deleteRes.IsSuccessStatusCode)
-            {
-                return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-            }
-
-            InvalidateRepositoryCache(repoName);
-
-            audit.Record(
-                AuditLogEnums.Description.Manifest_Deleted,
-                repository: $"{repoName}:{refTrimmed}",
-                actions: "delete",
-                actor: new AuditActor(user.Id, user.Username),
-                clientAddress: clientAddress);
-
-            await context.SaveChangesAsync();
-
-            await webhookDispatcher.DispatchEventAsync("delete", user.Username, repoName, refTrimmed);
-
-            return Result.Success();
+            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress);
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while deleting manifest {Repository}:{Reference}", repository, reference);
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while deleting manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while deleting manifest {Repository}:{Reference}", repository, reference);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while deleting manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
+    }
+
+    /// <summary>
+    /// Deletes an image by digest on behalf of retention, attributed to <paramref name="actor"/>: the admin who
+    /// started the run, or "system" for scheduled runs. Callers are authorised already.
+    /// </summary>
+    internal async Task<Result> DeleteManifestForRetentionAsync(string repository, string digest, AuditActor actor, IPAddress? clientAddress)
+    {
+        try
+        {
+            var repoName = repository.Trim().Trim('/');
+            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName) || !IsValidDigest(digest))
+            {
+                return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
+            }
+
+            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while deleting manifest {Repository}@{Digest}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(digest));
+            return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while deleting manifest {Repository}@{Digest}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(digest));
+            return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress)
+    {
+        using var client = CreateRegistryClient([
+            new RegistryAccessEntryDto
+            {
+                Type = "repository",
+                Name = repoName,
+                Actions = ["pull", "delete"]
+            }
+        ]);
+
+        var digest = refTrimmed;
+
+        if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            using var headReq = new HttpRequestMessage(HttpMethod.Head, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(refTrimmed)}");
+            foreach (var accept in ManifestAcceptHeaders)
+            {
+                headReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+            }
+
+            using var headRes = await client.SendAsync(headReq);
+            if (headRes.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
+            }
+
+            if (!headRes.IsSuccessStatusCode
+                || !headRes.Headers.TryGetValues("Docker-Content-Digest", out var digestValues)
+                || string.IsNullOrWhiteSpace(digestValues.FirstOrDefault()))
+            {
+                return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+            }
+
+            digest = digestValues.First();
+        }
+
+        using var deleteRes = await client.DeleteAsync($"/v2/{repoName}/manifests/{Uri.EscapeDataString(digest)}");
+
+        if (deleteRes.StatusCode == HttpStatusCode.NotFound)
+        {
+            return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
+        }
+
+        if (!deleteRes.IsSuccessStatusCode)
+        {
+            return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+
+        InvalidateRepositoryCache(repoName);
+
+        audit.Record(
+            AuditLogEnums.Description.Manifest_Deleted,
+            repository: $"{repoName}:{refTrimmed}",
+            actions: "delete",
+            actor: actor,
+            clientAddress: clientAddress);
+
+        await context.SaveChangesAsync();
+
+        webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
+
+        return Result.Success();
     }
 
     public async Task<Result<RegistryWebhookResultDto>> ProcessWebhookEvents(
@@ -672,11 +701,21 @@ public partial class RegistryRepository(
             }
 
             var processed = 0;
+            var processedEventIds = new List<string>();
+            var pullCounts = new PullCountBatch(cache);
             var outboundNotifications = new List<(string Action, string Actor, string RepoName, string Reference)>();
 
             foreach (var ev in envelope.Events)
             {
                 if (ev.Target is null || string.IsNullOrWhiteSpace(ev.Target.Repository))
+                {
+                    continue;
+                }
+
+                // The registry resends a whole batch when MobyGuard's answer is slow or lost. Events it already
+                // recorded are acknowledged again without writing a second audit row or notification.
+                var eventId = ev.Id?.Trim() ?? string.Empty;
+                if (eventId.Length > 0 && (cache.TryGetValue(GetProcessedEventCacheKey(eventId), out _) || processedEventIds.Contains(eventId)))
                 {
                     continue;
                 }
@@ -687,21 +726,25 @@ public partial class RegistryRepository(
                     continue;
                 }
 
-                var mediaType = ev.Target.MediaType ?? string.Empty;
-                var isManifestEvent = mediaType.Contains("manifest", StringComparison.OrdinalIgnoreCase)
-                    || mediaType.Contains("index", StringComparison.OrdinalIgnoreCase)
-                    || !string.IsNullOrWhiteSpace(ev.Target.Tag);
-
-                if (!isManifestEvent)
+                var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (!IsManifestOrTagEvent(action, ev.Target))
                 {
                     continue;
                 }
 
-                var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
+                var tag = ev.Target.Tag?.Trim() ?? string.Empty;
+                var digest = ev.Target.Digest?.Trim() ?? string.Empty;
+                var requestId = ev.Request?.Id?.Trim() ?? string.Empty;
+
+                // A delete carrying only a tag is the registry removing that tag. When it follows a delete by digest
+                // in the same HTTP request, it is one of the tags that went with that image; otherwise someone
+                // deleted the tag on its own (registry:3), which leaves the image in place.
+                string? deletedWithDigest = null;
                 AuditLogEnums.Description? description = action switch
                 {
                     "push" => AuditLogEnums.Description.Manifest_Pushed,
                     "pull" => AuditLogEnums.Description.Manifest_Pulled,
+                    "delete" when tag.Length > 0 => AuditLogEnums.Description.Tag_Deleted,
                     "delete" => AuditLogEnums.Description.Manifest_Deleted,
                     _ => null
                 };
@@ -712,9 +755,16 @@ public partial class RegistryRepository(
                 }
 
                 var repoName = ev.Target.Repository.Trim().Trim('/');
-                var reference = !string.IsNullOrWhiteSpace(ev.Target.Tag)
-                    ? ev.Target.Tag.Trim()
-                    : ev.Target.Digest?.Trim() ?? string.Empty;
+                var reference = tag.Length > 0 ? tag : digest;
+
+                if (description == AuditLogEnums.Description.Manifest_Deleted && requestId.Length > 0)
+                {
+                    cache.Set(GetDeleteRequestCacheKey(requestId), digest, DeleteRequestCorrelationWindow);
+                }
+                else if (description == AuditLogEnums.Description.Tag_Deleted && requestId.Length > 0)
+                {
+                    deletedWithDigest = cache.Get<string>(GetDeleteRequestCacheKey(requestId));
+                }
 
                 if (action is "push" or "delete")
                 {
@@ -735,12 +785,36 @@ public partial class RegistryRepository(
                     description.Value,
                     repository: !string.IsNullOrWhiteSpace(reference) ? $"{repoName}:{reference}" : repoName,
                     actions: action,
+                    details: description == AuditLogEnums.Description.Tag_Deleted
+                        ? deletedWithDigest is not null
+                            ? $"Removed together with image {deletedWithDigest}"
+                            : "Tag removed; the image it pointed to was not deleted"
+                        : null,
                     actor: new AuditActor(actorUserId, actorDisplay),
                     clientAddress: eventIp);
 
-                if (action is "push" or "delete")
+                if (action == "pull")
+                {
+                    pullCounts.Observe(
+                        repoName,
+                        tag,
+                        digest,
+                        ev.Request?.Method,
+                        $"{actorDisplay}|{AuditService.FormatIp(eventIp)}|{ev.Request?.UserAgent}",
+                        ev.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow);
+                }
+
+                // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest
+                // and attestation without a tag. The image delete already produced a notification, so the tags the
+                // registry reports removing along with it would only repeat it.
+                if ((action == "push" && tag.Length > 0) || (action == "delete" && deletedWithDigest is null))
                 {
                     outboundNotifications.Add((action, actorDisplay, repoName, reference));
+                }
+
+                if (eventId.Length > 0)
+                {
+                    processedEventIds.Add(eventId);
                 }
 
                 processed++;
@@ -748,11 +822,28 @@ public partial class RegistryRepository(
 
             if (processed > 0)
             {
+                // Audit rows and pull counts are stored in one transaction: if either fails, the registry resends the
+                // batch and finds neither half-written.
+                await using var transaction = pullCounts.HasCounts ? await context.Database.BeginTransactionAsync() : null;
                 await context.SaveChangesAsync();
+                if (transaction is not null)
+                {
+                    await SavePullCountsAsync(pullCounts);
+                    await transaction.CommitAsync();
+                }
+
+                pullCounts.Commit();
+
+                // Remember the events only once they are stored, so a batch that failed to save is processed again
+                // when the registry retries it.
+                foreach (var eventId in processedEventIds)
+                {
+                    cache.Set(GetProcessedEventCacheKey(eventId), true, ProcessedEventRetention);
+                }
 
                 foreach (var item in outboundNotifications)
                 {
-                    await webhookDispatcher.DispatchEventAsync(item.Action, item.Actor, item.RepoName, item.Reference);
+                    webhookQueue.Enqueue(item.Action, item.Actor, item.RepoName, item.Reference);
                 }
             }
 
@@ -766,6 +857,36 @@ public partial class RegistryRepository(
             logger.LogError(ex, "An unexpected error occurred while processing registry webhook events");
             return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
+    }
+
+    /// <summary>How long a processed registry event id is remembered, to ignore the registry resending it.</summary>
+    private static readonly TimeSpan ProcessedEventRetention = TimeSpan.FromHours(1);
+
+    private static string GetProcessedEventCacheKey(string eventId) => $"registry:event:{eventId}";
+
+    /// <summary>How long a delete by digest is remembered, to recognise the tag removals the registry sends after it.</summary>
+    private static readonly TimeSpan DeleteRequestCorrelationWindow = TimeSpan.FromMinutes(10);
+
+    private static string GetDeleteRequestCacheKey(string requestId) => $"registry:delete-request:{requestId}";
+
+    /// <summary>
+    /// Keeps manifest and tag events and drops blob (layer) traffic. Pushes and pulls name a manifest media type.
+    /// Deletes carry no media type at all on registry:2 or registry:3: deleting an image by digest sends one event
+    /// with only the digest, followed by one event per removed tag with only the tag. A blob deleted through the
+    /// API looks the same as an image deleted by digest; that is rare (garbage collection sends no events), so it
+    /// is recorded as a deleted image rather than dropping every delete made outside MobyGuard.
+    /// </summary>
+    internal static bool IsManifestOrTagEvent(string action, RegistryEventTargetDto target)
+    {
+        if (action == "delete")
+        {
+            return !string.IsNullOrWhiteSpace(target.Tag) || IsValidDigest(target.Digest?.Trim());
+        }
+
+        var mediaType = target.MediaType ?? string.Empty;
+        return mediaType.Contains("manifest", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Contains("index", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(target.Tag);
     }
 
     public async Task<Result<RegistryGarbageCollectionStatusDto>> GetGarbageCollectionStatus()
@@ -905,7 +1026,7 @@ public partial class RegistryRepository(
     {
         try
         {
-            var configRes = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}");
+            using var configRes = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}");
             if (!configRes.IsSuccessStatusCode)
             {
                 return;
@@ -925,11 +1046,9 @@ public partial class RegistryRepository(
                 dto.Os = osProp.GetString() ?? string.Empty;
             }
 
-            if (root.TryGetProperty("created", out var createdProp)
-                && createdProp.ValueKind == JsonValueKind.String
-                && DateTime.TryParse(createdProp.GetString(), out var createdAt))
+            if (TryParseCreated(root, out var createdAt))
             {
-                dto.CreatedAt = createdAt.ToUniversalTime();
+                dto.CreatedAt = createdAt;
             }
 
             if (root.TryGetProperty("config", out var cfg) && cfg.ValueKind == JsonValueKind.Object)
@@ -957,8 +1076,145 @@ public partial class RegistryRepository(
         }
         catch
         {
-            // Non-critical metadata enrichment
+            // Non-critical metadata enrichment for display; retention reads dates through its own scan.
         }
+    }
+
+    /// <summary>
+    /// Lists every tag of a repository, following pagination. Tags is null when the registry fails; Truncated is
+    /// true when the page limit stopped the listing early.
+    /// </summary>
+    private static async Task<(List<string>? Tags, bool Truncated)> FetchAllTagsAsync(HttpClient client, string repoName)
+    {
+        // Tags are case-sensitive in the OCI distribution spec: "v1" and "V1" are two different tags.
+        var allTags = new HashSet<string>(StringComparer.Ordinal);
+        string? nextTagsUrl = $"/v2/{repoName}/tags/list?n=100";
+        const int maxTagPages = 500;
+        var tagPagesFetched = 0;
+
+        while (!string.IsNullOrEmpty(nextTagsUrl) && tagPagesFetched < maxTagPages)
+        {
+            tagPagesFetched++;
+            using var response = await client.GetAsync(nextTagsUrl);
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                break;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (null, false);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var doc = await JsonDocument.ParseAsync(stream);
+
+            var pageCount = 0;
+            string? lastTagInPage = null;
+
+            if (doc.RootElement.TryGetProperty("tags", out var tagsElement)
+                && tagsElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in tagsElement.EnumerateArray())
+                {
+                    var tag = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(tag))
+                    {
+                        allTags.Add(tag);
+                        lastTagInPage = tag;
+                        pageCount++;
+                    }
+                }
+            }
+
+            var linkNext = ExtractNextLink(response.Headers);
+            if (!string.IsNullOrEmpty(linkNext))
+            {
+                nextTagsUrl = linkNext;
+            }
+            else if (pageCount >= 100 && !string.IsNullOrEmpty(lastTagInPage))
+            {
+                nextTagsUrl = $"/v2/{repoName}/tags/list?n=100&last={Uri.EscapeDataString(lastTagInPage)}";
+            }
+            else
+            {
+                nextTagsUrl = null;
+            }
+        }
+
+        var tags = allTags
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t, StringComparer.Ordinal)
+            .ToList();
+        return (tags, !string.IsNullOrEmpty(nextTagsUrl));
+    }
+
+    internal static List<RegistryPlatformDto> ParsePlatforms(JsonElement manifestsElement)
+    {
+        var platforms = new List<RegistryPlatformDto>();
+        foreach (var m in manifestsElement.EnumerateArray())
+        {
+            var pDigest = m.TryGetProperty("digest", out var dProp) ? dProp.GetString() ?? string.Empty : string.Empty;
+            var pMedia = m.TryGetProperty("mediaType", out var mProp) ? mProp.GetString() ?? string.Empty : string.Empty;
+            var pSize = m.TryGetProperty("size", out var sProp) && sProp.TryGetInt64(out var sz) ? sz : 0L;
+            var arch = string.Empty;
+            var os = string.Empty;
+            var variant = string.Empty;
+
+            if (m.TryGetProperty("platform", out var plat) && plat.ValueKind == JsonValueKind.Object)
+            {
+                arch = plat.TryGetProperty("architecture", out var aProp) ? aProp.GetString() ?? string.Empty : string.Empty;
+                os = plat.TryGetProperty("os", out var oProp) ? oProp.GetString() ?? string.Empty : string.Empty;
+                variant = plat.TryGetProperty("variant", out var vProp) ? vProp.GetString() ?? string.Empty : string.Empty;
+            }
+
+            var isAttestation = string.Equals(arch, "unknown", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(os, "unknown", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(arch) && string.IsNullOrWhiteSpace(os));
+
+            platforms.Add(new RegistryPlatformDto
+            {
+                Digest = pDigest,
+                MediaType = pMedia,
+                Size = pSize,
+                Architecture = arch,
+                Os = os,
+                Variant = variant,
+                IsAttestation = isAttestation
+            });
+        }
+
+        return platforms
+            .OrderBy(p => p.IsAttestation)
+            .ThenBy(p => p.Os, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.Architecture, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The platform whose config describes a multi-arch image: linux/amd64, else the first real platform.</summary>
+    internal static RegistryPlatformDto? SelectDefaultPlatform(List<RegistryPlatformDto> platforms)
+        => platforms.FirstOrDefault(p =>
+               !p.IsAttestation
+               && string.Equals(p.Os, "linux", StringComparison.OrdinalIgnoreCase)
+               && string.Equals(p.Architecture, "amd64", StringComparison.OrdinalIgnoreCase))
+           ?? platforms.FirstOrDefault(p => !p.IsAttestation)
+           ?? platforms.FirstOrDefault();
+
+    /// <summary>Reads an image config's "created" (RFC 3339) culture-independently, treating a missing offset as UTC.</summary>
+    internal static bool TryParseCreated(JsonElement configRoot, out DateTime createdAtUtc)
+    {
+        createdAtUtc = default;
+        if (configRoot.ValueKind != JsonValueKind.Object
+            || !configRoot.TryGetProperty("created", out var createdProp)
+            || createdProp.ValueKind != JsonValueKind.String
+            || !DateTimeOffset.TryParse(createdProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return false;
+        }
+
+        createdAtUtc = parsed.UtcDateTime;
+        return true;
     }
 
     private HttpClient CreateRegistryClient(List<RegistryAccessEntryDto> accessEntries)
