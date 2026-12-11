@@ -15,7 +15,7 @@ namespace MobyGuard.Repos;
 public class RetentionPolicyRepository(
     DatabaseContext context,
     RegistryRepository registryRepository,
-    OutboundWebhookDispatcher webhookDispatcher,
+    OutboundWebhookQueue webhookQueue,
     AuditService audit,
     RetentionRunGate runGate,
     ILogger<RetentionPolicyRepository> logger)
@@ -453,7 +453,7 @@ public class RetentionPolicyRepository(
 
                 await context.SaveChangesAsync();
 
-                await webhookDispatcher.DispatchEventAsync(
+                webhookQueue.Enqueue(
                     "retention",
                     actor.Username,
                     policy.RepositoryPattern,

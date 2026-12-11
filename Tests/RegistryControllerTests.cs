@@ -598,6 +598,7 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         Assert.Equal(1, gc!.PendingDeletedManifestsCount);
 
         // One notification for the image (not one more per tag it carried) and one for the separate tag delete.
+        await _factory.WaitForOutboundWebhooksAsync();
         var deliveries = _factory.OutboundWebhookHandler.ReceivedRequests;
         Assert.Equal(2, deliveries.Count);
         Assert.Contains(deliveries, d => d.Body.Contains(imageDigest));
