@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MobyGuard.Auth;
 using MobyGuard.Database.Dtos.RetentionPolicyDtos;
+using MobyGuard.Enumerators;
 using MobyGuard.Repos;
 
 namespace MobyGuard.Controllers;
@@ -61,13 +62,16 @@ public class RetentionPolicyController(RetentionPolicyRepository repository) : C
         return HandleResult(result);
     }
 
+    /// <summary>
+    /// Starts a run and answers 202 at once with the run to follow at <c>runs/{runId}</c>; its report is there once
+    /// the status is Completed. A large registry would otherwise outlast a reverse proxy's timeout.
+    /// </summary>
     [HttpPost("{id}/run")]
-    [ProducesResponseType(typeof(RetentionExecutionResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(RetentionRunDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
-    public async Task<ActionResult<RetentionExecutionResultDto>> ExecutePolicy(
+    public async Task<ActionResult<RetentionRunDto>> ExecutePolicy(
         [FromRoute] int id,
         [FromQuery] bool dryRun = false)
     {
@@ -76,12 +80,27 @@ public class RetentionPolicyController(RetentionPolicyRepository repository) : C
             return Unauthorized();
         }
 
-        var result = await repository.ExecutePolicy(
+        var result = await repository.StartRun(
             id,
             dryRun,
             callerId,
             HttpContext.Connection.RemoteIpAddress);
 
+        if (result.Status == RepositoryStatus.Success && result.Data is not null)
+        {
+            return AcceptedAtAction(nameof(GetRun), new { runId = result.Data.RunId }, result.Data);
+        }
+
         return HandleResult(result);
     }
+
+    /// <summary>Runs started from the dashboard that are in progress or finished within the last hour.</summary>
+    [HttpGet("runs")]
+    [ProducesResponseType(typeof(List<RetentionRunDto>), StatusCodes.Status200OK)]
+    public ActionResult<List<RetentionRunDto>> GetRuns() => HandleResult(repository.GetRuns());
+
+    [HttpGet("runs/{runId}")]
+    [ProducesResponseType(typeof(RetentionRunDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public ActionResult<RetentionRunDto> GetRun([FromRoute] string runId) => HandleResult(repository.GetRun(runId));
 }

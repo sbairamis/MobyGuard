@@ -18,6 +18,8 @@ public class RetentionPolicyRepository(
     OutboundWebhookQueue webhookQueue,
     AuditService audit,
     RetentionRunGate runGate,
+    RetentionRunTracker runTracker,
+    IServiceScopeFactory scopeFactory,
     ILogger<RetentionPolicyRepository> logger)
 {
     private const string ActionError = "Error";
@@ -213,38 +215,121 @@ public class RetentionPolicyRepository(
 
     private static readonly AuditActor ScheduledRunActor = new(null, AuditService.SystemActor);
 
-    public async Task<Result<RetentionExecutionResultDto>> ExecutePolicy(
+    /// <summary>
+    /// Starts a run of the policy for the dashboard and returns at once; the run continues in the background and is
+    /// followed through <see cref="GetRun"/>. Unknown policies and a live run while another is deleting are refused
+    /// here, before anything starts.
+    /// </summary>
+    public async Task<Result<RetentionRunDto>> StartRun(
         int id,
         bool dryRun,
         int callerId,
         IPAddress? clientAddress)
     {
+        IDisposable? runLease = null;
         try
         {
             var caller = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);
             if (caller is null)
             {
-                return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
+                return Result<RetentionRunDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
             }
 
-            return await ExecutePolicy(id, dryRun, new AuditActor(caller.Id, caller.Username), clientAddress);
+            var policy = await context.RetentionPolicies.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+            if (policy is null)
+            {
+                return Result<RetentionRunDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
+            }
+
+            // Dry runs only read, so they may overlap; a live run holds the gate until the background work ends.
+            runLease = dryRun ? null : runGate.TryEnter();
+            if (!dryRun && runLease is null)
+            {
+                return Result<RetentionRunDto>.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionRunInProgress);
+            }
+
+            var actor = new AuditActor(caller.Id, caller.Username);
+            var run = runTracker.Start(policy.Id, policy.Name, dryRun, actor.Username);
+
+            // The background run owns the lease from here on and releases it when it ends.
+            var backgroundLease = runLease;
+            runLease = null;
+
+            // Without the request's execution context: the run outlives the request, and must not see its HttpContext.
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = Task.Run(() => RunInBackgroundAsync(scopeFactory, logger, run, id, dryRun, actor, clientAddress, backgroundLease));
+            }
+
+            return Result<RetentionRunDto>.Success(run.ToDto());
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while executing retention policy {Id}.", id);
-            return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            runLease?.Dispose();
+            logger.LogError(ex, "An unexpected error occurred while starting retention policy {Id}.", id);
+            return Result<RetentionRunDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+        }
+    }
+
+    public Result<RetentionRunDto> GetRun(string runId)
+    {
+        var run = runTracker.Get(runId);
+        return run is null
+            ? Result<RetentionRunDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionRunNotFound)
+            : Result<RetentionRunDto>.Success(run.ToDto());
+    }
+
+    public Result<List<RetentionRunDto>> GetRuns() => Result<List<RetentionRunDto>>.Success(runTracker.List());
+
+    private static async Task RunInBackgroundAsync(
+        IServiceScopeFactory scopeFactory,
+        ILogger logger,
+        RetentionRun run,
+        int policyId,
+        bool dryRun,
+        AuditActor actor,
+        IPAddress? clientAddress,
+        IDisposable? runLease)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var repository = scope.ServiceProvider.GetRequiredService<RetentionPolicyRepository>();
+            var result = await repository.ExecutePolicy(policyId, dryRun, actor, clientAddress, runLease, run.ReportProgress);
+
+            if (result.Status == RepositoryStatus.Success && result.Data is not null)
+            {
+                run.Complete(result.Data);
+            }
+            else
+            {
+                run.Fail(!string.IsNullOrEmpty(result.ResponseMessage) ? result.ResponseMessage : ResponseMessages.InternalServerError);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Retention run {RunId} of policy {Id} failed.", run.Id, policyId);
+            run.Fail(ResponseMessages.InternalServerError);
+        }
+        finally
+        {
+            runLease?.Dispose();
         }
     }
 
     /// <summary>Runs a policy on behalf of <paramref name="actor"/>, who is recorded on every audit row and webhook.</summary>
+    /// <param name="heldLease">The run gate lease, when the caller has taken it already; it is released at the end.</param>
+    /// <param name="onProgress">Called with (repositories processed, repositories matched) as the run advances.</param>
     internal async Task<Result<RetentionExecutionResultDto>> ExecutePolicy(
         int id,
         bool dryRun,
         AuditActor actor,
-        IPAddress? clientAddress)
+        IPAddress? clientAddress,
+        IDisposable? heldLease = null,
+        Action<int, int>? onProgress = null)
     {
         // Dry runs only read, so they may overlap; live runs take the gate for their whole duration.
-        using var runLease = dryRun ? null : runGate.TryEnter();
+        using var runLease = dryRun ? null : heldLease ?? runGate.TryEnter();
         if (!dryRun && runLease is null)
         {
             return Result<RetentionExecutionResultDto>.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionRunInProgress);
@@ -283,9 +368,11 @@ public class RetentionPolicyRepository(
             };
 
             var nowUtc = DateTime.UtcNow;
+            var processedRepos = 0;
 
             foreach (var repo in matchingRepos)
             {
+                onProgress?.Invoke(processedRepos++, matchingRepos.Count);
                 var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo);
                 if (scan.ListingProblem is not null)
                 {
@@ -429,6 +516,8 @@ public class RetentionPolicyRepository(
                     }
                 }
             }
+
+            onProgress?.Invoke(matchingRepos.Count, matchingRepos.Count);
 
             if (!dryRun)
             {

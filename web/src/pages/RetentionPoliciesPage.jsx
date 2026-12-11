@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { api, formatDate } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { api, formatDate, formatErrorMessage } from '../api'
 import Icon from '../components/Icon'
 
 export default function RetentionPoliciesPage({ notify }) {
@@ -22,7 +22,9 @@ export default function RetentionPoliciesPage({ notify }) {
   const [saving, setSaving] = useState(false)
 
   const [runningId, setRunningId] = useState(null)
+  const [runProgress, setRunProgress] = useState(null)
   const [executionReport, setExecutionReport] = useState(null)
+  const mounted = useRef(true)
 
   async function loadPolicies() {
     setLoading(true)
@@ -37,8 +39,65 @@ export default function RetentionPoliciesPage({ notify }) {
   }
 
   useEffect(() => {
+    mounted.current = true
     loadPolicies()
+    resumeRunningRun()
+    return () => {
+      mounted.current = false
+    }
   }, [])
+
+  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
+  async function resumeRunningRun() {
+    try {
+      const runs = await api.get('/api/v1/RetentionPolicy/runs')
+      const running = (runs || []).find((r) => r.status === 'Running')
+      if (running) await followRun(running)
+    } catch {
+      // The list of runs is a convenience; the policies table still loads without it.
+    }
+  }
+
+  // The server answers "Run Now" at once and runs the policy in the background; poll until it has finished.
+  async function waitForRun(run) {
+    let current = run
+    while (current.status === 'Running') {
+      if (!mounted.current) return null
+      setRunProgress({ processed: current.repositoriesProcessed, total: current.repositoriesTotal })
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      current = await api.get(`/api/v1/RetentionPolicy/runs/${current.runId}`)
+    }
+    return current
+  }
+
+  async function followRun(run) {
+    setRunningId(run.policyId)
+    try {
+      const finished = await waitForRun(run)
+      if (!finished || !mounted.current) return
+      if (finished.status === 'Failed') {
+        throw new Error(formatErrorMessage(finished.error))
+      }
+      const report = finished.result
+      setExecutionReport(report)
+      const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
+      if (!report.dryRun) {
+        notify(
+          `Executed "${report.policyName}": deleted ${report.deletedDigestsCount} image(s) (${report.deletedTagsCount} tag(s))` +
+            (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
+          problems > 0 ? 'err' : 'ok'
+        )
+        await loadPolicies()
+      }
+    } catch (err) {
+      if (mounted.current) notify(err.message, 'err')
+    } finally {
+      if (mounted.current) {
+        setRunningId(null)
+        setRunProgress(null)
+      }
+    }
+  }
 
   useEffect(() => {
     if (!modalOpen && !executionReport) return
@@ -124,23 +183,15 @@ export default function RetentionPoliciesPage({ notify }) {
       return
     }
     setRunningId(policy.id)
+    let run
     try {
-      const report = await api.post(`/api/v1/RetentionPolicy/${policy.id}/run?dryRun=${dryRun}`)
-      setExecutionReport(report)
-      const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
-      if (!dryRun) {
-        notify(
-          `Executed "${policy.name}": deleted ${report.deletedDigestsCount} image(s) (${report.deletedTagsCount} tag(s))` +
-            (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
-          problems > 0 ? 'err' : 'ok'
-        )
-        await loadPolicies()
-      }
+      run = await api.post(`/api/v1/RetentionPolicy/${policy.id}/run?dryRun=${dryRun}`)
     } catch (err) {
       notify(err.message, 'err')
-    } finally {
       setRunningId(null)
+      return
     }
+    await followRun(run)
   }
 
   const filteredPolicies = policies.filter((p) => {
@@ -313,7 +364,14 @@ export default function RetentionPoliciesPage({ notify }) {
                           title="Dry-Run Preview (no deletions)"
                           onClick={() => handleRunPolicy(p, true)}
                         >
-                          {runningId === p.id ? <span className="spin" /> : 'Dry-Run'}
+                          {runningId === p.id ? (
+                            <>
+                              <span className="spin" />
+                              {runProgress?.total > 0 && ` ${runProgress.processed}/${runProgress.total}`}
+                            </>
+                          ) : (
+                            'Dry-Run'
+                          )}
                         </button>
                         <button
                           className="primary sm"

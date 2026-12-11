@@ -34,6 +34,7 @@ const ERROR_MESSAGES = {
   _retentionPolicyNotFound: 'Retention policy not found.',
   _retentionPolicyAlreadyExists: 'A retention policy with that name already exists.',
   _retentionRunInProgress: 'Another retention run is deleting images right now. Try again when it has finished.',
+  _retentionRunNotFound: 'That retention run is no longer available. Its result is in the audit log.',
   _invalidRetentionPolicyRule: 'Specify a policy name and at least one retention rule (Keep Last N Tags >= 1 or Max Age Days >= 1).',
   _invalidProtectedTagPattern: 'Invalid protected tag pattern. Use tag characters (letters, digits, "_", ".", "-") plus "*" and "?" wildcards, separated by commas or spaces.',
   _webhookSubscriptionNotFound: 'Webhook subscription not found.',
