@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Icon from '../components/Icon'
 
@@ -16,6 +16,12 @@ export default function RegistryPage({ user, notify }) {
   const [loadingTags, setLoadingTags] = useState(false)
   const [loadingManifest, setLoadingManifest] = useState(false)
   const [repoError, setRepoError] = useState('')
+
+  // Only the latest request may update the page. On a slow registry an earlier repository's tags or an earlier
+  // tag's manifest can arrive after the one clicked since, and would otherwise show (and offer to delete) the
+  // wrong repository's tags under the selected repository's name.
+  const tagsRequest = useRef(0)
+  const manifestRequest = useRef(0)
 
   const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
 
@@ -62,27 +68,33 @@ export default function RegistryPage({ user, notify }) {
   }
 
   async function selectRepository(repo, forceRefresh = false) {
+    const request = ++tagsRequest.current
+    manifestRequest.current++
     setSelectedRepo(repo)
     setSelectedRef(null)
     setManifest(null)
+    setTagsData(null)
+    setLoadingManifest(false)
     setLoadingTags(true)
     try {
       const data = await api.get(
         `/api/v1/Registry/tags?repositoryName=${encodeURIComponent(repo.name)}${forceRefresh ? '&refresh=true' : ''}`
       )
+      if (request !== tagsRequest.current) return
       setTagsData(data)
       if (data?.tags?.length > 0) {
         const preferred = data.tags.includes('latest') ? 'latest' : data.tags[0]
         selectTagOrDigest(repo.name, preferred)
       }
     } catch (err) {
-      notify(err.message, 'err')
+      if (request === tagsRequest.current) notify(err.message, 'err')
     } finally {
-      setLoadingTags(false)
+      if (request === tagsRequest.current) setLoadingTags(false)
     }
   }
 
   async function selectTagOrDigest(repoName, reference, platformDigest = null) {
+    const request = ++manifestRequest.current
     setSelectedRef(reference)
     setLoadingManifest(true)
     try {
@@ -90,12 +102,14 @@ export default function RegistryPage({ user, notify }) {
       const data = await api.get(
         `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(repoName)}&reference=${encodeURIComponent(reference)}${platformQuery}`
       )
+      if (request !== manifestRequest.current) return
       setManifest(data)
     } catch (err) {
+      if (request !== manifestRequest.current) return
       notify(err.message, 'err')
       setManifest(null)
     } finally {
-      setLoadingManifest(false)
+      if (request === manifestRequest.current) setLoadingManifest(false)
     }
   }
 
