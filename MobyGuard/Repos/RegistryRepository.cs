@@ -659,21 +659,25 @@ public partial class RegistryRepository(
                     continue;
                 }
 
-                var mediaType = ev.Target.MediaType ?? string.Empty;
-                var isManifestEvent = mediaType.Contains("manifest", StringComparison.OrdinalIgnoreCase)
-                    || mediaType.Contains("index", StringComparison.OrdinalIgnoreCase)
-                    || !string.IsNullOrWhiteSpace(ev.Target.Tag);
-
-                if (!isManifestEvent)
+                var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (!IsManifestOrTagEvent(action, ev.Target))
                 {
                     continue;
                 }
 
-                var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
+                var tag = ev.Target.Tag?.Trim() ?? string.Empty;
+                var digest = ev.Target.Digest?.Trim() ?? string.Empty;
+                var requestId = ev.Request?.Id?.Trim() ?? string.Empty;
+
+                // A delete carrying only a tag is the registry removing that tag. When it follows a delete by digest
+                // in the same HTTP request, it is one of the tags that went with that image; otherwise someone
+                // deleted the tag on its own (registry:3), which leaves the image in place.
+                string? deletedWithDigest = null;
                 AuditLogEnums.Description? description = action switch
                 {
                     "push" => AuditLogEnums.Description.Manifest_Pushed,
                     "pull" => AuditLogEnums.Description.Manifest_Pulled,
+                    "delete" when tag.Length > 0 => AuditLogEnums.Description.Tag_Deleted,
                     "delete" => AuditLogEnums.Description.Manifest_Deleted,
                     _ => null
                 };
@@ -684,9 +688,16 @@ public partial class RegistryRepository(
                 }
 
                 var repoName = ev.Target.Repository.Trim().Trim('/');
-                var reference = !string.IsNullOrWhiteSpace(ev.Target.Tag)
-                    ? ev.Target.Tag.Trim()
-                    : ev.Target.Digest?.Trim() ?? string.Empty;
+                var reference = tag.Length > 0 ? tag : digest;
+
+                if (description == AuditLogEnums.Description.Manifest_Deleted && requestId.Length > 0)
+                {
+                    cache.Set(GetDeleteRequestCacheKey(requestId), digest, DeleteRequestCorrelationWindow);
+                }
+                else if (description == AuditLogEnums.Description.Tag_Deleted && requestId.Length > 0)
+                {
+                    deletedWithDigest = cache.Get<string>(GetDeleteRequestCacheKey(requestId));
+                }
 
                 if (action is "push" or "delete")
                 {
@@ -707,10 +718,16 @@ public partial class RegistryRepository(
                     description.Value,
                     repository: !string.IsNullOrWhiteSpace(reference) ? $"{repoName}:{reference}" : repoName,
                     actions: action,
+                    details: description == AuditLogEnums.Description.Tag_Deleted
+                        ? deletedWithDigest is not null
+                            ? $"Removed together with image {deletedWithDigest}"
+                            : "Tag removed; the image it pointed to was not deleted"
+                        : null,
                     actor: new AuditActor(actorUserId, actorDisplay),
                     clientAddress: eventIp);
 
-                if (action is "push" or "delete")
+                // The image delete already produced a notification; its tags following it would only repeat it.
+                if (action == "push" || (action == "delete" && deletedWithDigest is null))
                 {
                     outboundNotifications.Add((action, actorDisplay, repoName, reference));
                 }
@@ -738,6 +755,31 @@ public partial class RegistryRepository(
             logger.LogError(ex, "An unexpected error occurred while processing registry webhook events");
             return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
+    }
+
+    /// <summary>How long a delete by digest is remembered, to recognise the tag removals the registry sends after it.</summary>
+    private static readonly TimeSpan DeleteRequestCorrelationWindow = TimeSpan.FromMinutes(10);
+
+    private static string GetDeleteRequestCacheKey(string requestId) => $"registry:delete-request:{requestId}";
+
+    /// <summary>
+    /// Keeps manifest and tag events and drops blob (layer) traffic. Pushes and pulls name a manifest media type.
+    /// Deletes carry no media type at all on registry:2 or registry:3: deleting an image by digest sends one event
+    /// with only the digest, followed by one event per removed tag with only the tag. A blob deleted through the
+    /// API looks the same as an image deleted by digest; that is rare (garbage collection sends no events), so it
+    /// is recorded as a deleted image rather than dropping every delete made outside MobyGuard.
+    /// </summary>
+    internal static bool IsManifestOrTagEvent(string action, RegistryEventTargetDto target)
+    {
+        if (action == "delete")
+        {
+            return !string.IsNullOrWhiteSpace(target.Tag) || IsValidDigest(target.Digest?.Trim());
+        }
+
+        var mediaType = target.MediaType ?? string.Empty;
+        return mediaType.Contains("manifest", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Contains("index", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(target.Tag);
     }
 
     public async Task<Result<RegistryGarbageCollectionStatusDto>> GetGarbageCollectionStatus()
