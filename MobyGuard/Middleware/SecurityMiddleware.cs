@@ -41,7 +41,7 @@ public static class SecurityMiddlewareExtensions
     }
 
     /// <summary>
-    /// Logs one warning when a request carries X-Forwarded-For/Proto from a peer outside HostingOptions:TrustedProxies.
+    /// Logs one warning when a request carries X-Forwarded-For/Proto from a peer that is not a trusted proxy.
     /// Must run after UseForwardedHeaders, which moves the values it applies into X-Original-* headers.
     /// </summary>
     public static IApplicationBuilder UseUntrustedProxyWarning(this IApplicationBuilder app)
@@ -60,9 +60,9 @@ public static class SecurityMiddlewareExtensions
                 && Interlocked.Exchange(ref warned, 1) == 0)
             {
                 logger.LogWarning(
-                    "Ignoring X-Forwarded-For/X-Forwarded-Proto from {RemoteIp} because it is not in HostingOptions:TrustedProxies (TRUSTED_PROXIES). "
-                    + "Until it is trusted, every client appears with the proxy's IP in audit logs and login lockouts, and session cookies are not marked Secure. "
-                    + "Set TRUSTED_PROXIES to the reverse proxy's IP or subnet.",
+                    "Ignoring X-Forwarded-For/X-Forwarded-Proto from {RemoteIp}: forwarded headers are accepted only from loopback and private network addresses. "
+                    + "If this is your reverse proxy, every client appears with its IP in audit logs and login lockouts, and session cookies are not marked Secure. "
+                    + "Connect the proxy to MobyGuard over a private network, such as a shared Docker network.",
                     context.Connection.RemoteIpAddress);
             }
 
@@ -121,8 +121,7 @@ public static class SecurityMiddlewareExtensions
     {
         // 1. Fetch Metadata is set by the browser and cannot be forged by page scripts, so when present it decides:
         //    only same-origin (or user-initiated "none") requests pass; cross-site and sibling-subdomain requests fail.
-        //    It does not depend on the scheme MobyGuard sees, which is http behind a TLS-terminating proxy
-        //    whose X-Forwarded-Proto is not trusted.
+        //    It does not depend on the scheme MobyGuard sees, which can be http behind a TLS-terminating proxy.
         var secFetchSite = request.Headers["Sec-Fetch-Site"].ToString().Trim();
         if (!string.IsNullOrEmpty(secFetchSite))
         {
