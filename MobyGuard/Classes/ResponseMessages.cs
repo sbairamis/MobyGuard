@@ -68,6 +68,8 @@ public class ResponseMessages
 
     public const string RegistryUpstreamError = "_registryUpstreamError";
 
+    public const string InvalidUserDescription = "_invalidUserDescription";
+
     public const string RetentionPolicyNotFound = "_retentionPolicyNotFound";
 
     public const string RetentionPolicyExists = "_retentionPolicyAlreadyExists";

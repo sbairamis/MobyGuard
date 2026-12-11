@@ -11,4 +11,7 @@ public class AddUserDto
     public string Password { get; set; } = string.Empty;
 
     public int UserTypeId { get; set; }
+
+    /// <summary>Optional, at most 500 characters.</summary>
+    public string? Description { get; set; }
 }
