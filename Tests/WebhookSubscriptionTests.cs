@@ -267,6 +267,7 @@ public class WebhookSubscriptionTests : IClassFixture<CustomWebApplicationFactor
             TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, pushEventRes.StatusCode);
 
+        await _factory.WaitForOutboundWebhooksAsync();
         Assert.Equal(3, _factory.OutboundWebhookHandler.ReceivedRequests.Count);
         Assert.All(_factory.OutboundWebhookHandler.ReceivedRequests, req =>
         {
@@ -283,6 +284,85 @@ public class WebhookSubscriptionTests : IClassFixture<CustomWebApplicationFactor
             && l.Target == "Slack Channel"
             && l.Details.Contains("hooks.slack.com")
             && !l.Details.Contains("T111/B222/S333"));
+    }
+
+    [Fact]
+    public async Task RegistryEvents_AreAnsweredBeforeSlowChatEndpoints_AndResentOrUntaggedPushesAreNotRepeated()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var created = await adminClient.PostAsJsonAsync(
+            "/api/v1/WebhookSubscription",
+            new SaveWebhookSubscriptionDto
+            {
+                Name = "Slow Slack",
+                Provider = "Slack",
+                TargetUrl = "https://hooks.slack.com/services/T1/B2/SLOW",
+                RepositoryPattern = "*",
+                NotifyOnPush = true,
+                IsEnabled = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var registry = _factory.CreateClient();
+        registry.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+
+        // What `docker buildx build --platform linux/amd64,linux/arm64 --push -t app:v5` sends: each platform image
+        // and the attestation manifest untagged, then the tagged index.
+        RegistryEventItemDto Push(string id, string mediaType, string? tag = null) => new()
+        {
+            Id = id,
+            Action = "push",
+            Target = new RegistryEventTargetDto
+            {
+                MediaType = mediaType,
+                Repository = "team-a/demo-app",
+                Tag = tag ?? string.Empty,
+                Digest = FakeDockerRegistryHandler.DemoDigest
+            },
+            Request = new RegistryEventRequestDto { Addr = "198.51.100.42:5000" },
+            Actor = new RegistryEventActorDto { Name = "ci-bot" }
+        };
+
+        var batch = new RegistryEventEnvelopeDto
+        {
+            Events =
+            [
+                Push("evt-amd64", "application/vnd.oci.image.manifest.v1+json"),
+                Push("evt-arm64", "application/vnd.oci.image.manifest.v1+json"),
+                Push("evt-attestation", "application/vnd.oci.image.manifest.v1+json"),
+                Push("evt-index", "application/vnd.oci.image.index.v1+json", tag: "v5")
+            ]
+        };
+
+        // The README gives the registry a 2s timeout; a chat endpoint taking 3s must not hold up the answer.
+        _factory.OutboundWebhookHandler.ResponseDelay = TimeSpan.FromSeconds(3);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var first = await registry.PostAsJsonAsync("/api/v1/Registry/events", batch, TestContext.Current.CancellationToken);
+        stopwatch.Stop();
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1.5), $"Registry waited {stopwatch.Elapsed} for the chat endpoint.");
+        Assert.Equal(4, (await first.Content.ReadFromJsonAsync<RegistryWebhookResultDto>(cancellationToken: TestContext.Current.CancellationToken))!.ProcessedEvents);
+
+        // The registry resends the same batch when its request times out: nothing is recorded or sent twice.
+        var resent = await registry.PostAsJsonAsync("/api/v1/Registry/events", batch, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, resent.StatusCode);
+        Assert.Equal(0, (await resent.Content.ReadFromJsonAsync<RegistryWebhookResultDto>(cancellationToken: TestContext.Current.CancellationToken))!.ProcessedEvents);
+
+        await _factory.WaitForOutboundWebhooksAsync();
+        var delivered = Assert.Single(_factory.OutboundWebhookHandler.ReceivedRequests);
+        Assert.Contains("team-a/demo-app:v5", delivered.Body);
+
+        var auditLogs = await adminClient.GetFromJsonAsync<PagedResponse<List<AuditLog>>>(
+            "/api/v1/AuditLog?PageNumber=1&PageSize=50",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(4, auditLogs!.Data.Count(l => l.Description == nameof(AuditLogEnums.Description.Manifest_Pushed)));
+
+        // The delivery outcome is still recorded on the subscription, after the fact.
+        var subscriptions = await adminClient.GetFromJsonAsync<List<WebhookSubscriptionDto>>(
+            "/api/v1/WebhookSubscription",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(200, Assert.Single(subscriptions!).LastStatusCode);
     }
 
     [Fact]

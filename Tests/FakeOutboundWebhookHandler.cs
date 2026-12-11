@@ -19,12 +19,17 @@ public class FakeOutboundWebhookHandler : HttpMessageHandler
         }
     }
 
+    /// <summary>How long each delivery takes to answer, to stand in for a slow chat endpoint.</summary>
+    public TimeSpan ResponseDelay { get; set; } = TimeSpan.Zero;
+
     public void Reset()
     {
         lock (_lock)
         {
             _requests.Clear();
         }
+
+        ResponseDelay = TimeSpan.Zero;
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -33,6 +38,11 @@ public class FakeOutboundWebhookHandler : HttpMessageHandler
         var body = request.Content is not null
             ? await request.Content.ReadAsStringAsync(cancellationToken)
             : string.Empty;
+
+        if (ResponseDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(ResponseDelay, cancellationToken);
+        }
 
         lock (_lock)
         {

@@ -26,7 +26,7 @@ public partial class RegistryRepository(
     IHttpClientFactory httpClientFactory,
     IMemoryCache cache,
     IOptions<RegistryTokenOptions> registryOptions,
-    OutboundWebhookDispatcher webhookDispatcher,
+    OutboundWebhookQueue webhookQueue,
     AuditService audit,
     ILogger<RegistryRepository> logger)
 {
@@ -592,7 +592,7 @@ public partial class RegistryRepository(
 
         await context.SaveChangesAsync();
 
-        await webhookDispatcher.DispatchEventAsync("delete", actor.Username, repoName, refTrimmed);
+        webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
 
         return Result.Success();
     }
@@ -644,11 +644,20 @@ public partial class RegistryRepository(
             }
 
             var processed = 0;
+            var processedEventIds = new List<string>();
             var outboundNotifications = new List<(string Action, string Actor, string RepoName, string Reference)>();
 
             foreach (var ev in envelope.Events)
             {
                 if (ev.Target is null || string.IsNullOrWhiteSpace(ev.Target.Repository))
+                {
+                    continue;
+                }
+
+                // The registry resends a whole batch when MobyGuard's answer is slow or lost. Events it already
+                // recorded are acknowledged again without writing a second audit row or notification.
+                var eventId = ev.Id?.Trim() ?? string.Empty;
+                if (eventId.Length > 0 && (cache.TryGetValue(GetProcessedEventCacheKey(eventId), out _) || processedEventIds.Contains(eventId)))
                 {
                     continue;
                 }
@@ -726,10 +735,17 @@ public partial class RegistryRepository(
                     actor: new AuditActor(actorUserId, actorDisplay),
                     clientAddress: eventIp);
 
-                // The image delete already produced a notification; its tags following it would only repeat it.
-                if (action == "push" || (action == "delete" && deletedWithDigest is null))
+                // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest
+                // and attestation without a tag. The image delete already produced a notification, so the tags the
+                // registry reports removing along with it would only repeat it.
+                if ((action == "push" && tag.Length > 0) || (action == "delete" && deletedWithDigest is null))
                 {
                     outboundNotifications.Add((action, actorDisplay, repoName, reference));
+                }
+
+                if (eventId.Length > 0)
+                {
+                    processedEventIds.Add(eventId);
                 }
 
                 processed++;
@@ -739,9 +755,16 @@ public partial class RegistryRepository(
             {
                 await context.SaveChangesAsync();
 
+                // Remember the events only once they are stored, so a batch that failed to save is processed again
+                // when the registry retries it.
+                foreach (var eventId in processedEventIds)
+                {
+                    cache.Set(GetProcessedEventCacheKey(eventId), true, ProcessedEventRetention);
+                }
+
                 foreach (var item in outboundNotifications)
                 {
-                    await webhookDispatcher.DispatchEventAsync(item.Action, item.Actor, item.RepoName, item.Reference);
+                    webhookQueue.Enqueue(item.Action, item.Actor, item.RepoName, item.Reference);
                 }
             }
 
@@ -756,6 +779,11 @@ public partial class RegistryRepository(
             return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
+
+    /// <summary>How long a processed registry event id is remembered, to ignore the registry resending it.</summary>
+    private static readonly TimeSpan ProcessedEventRetention = TimeSpan.FromHours(1);
+
+    private static string GetProcessedEventCacheKey(string eventId) => $"registry:event:{eventId}";
 
     /// <summary>How long a delete by digest is remembered, to recognise the tag removals the registry sends after it.</summary>
     private static readonly TimeSpan DeleteRequestCorrelationWindow = TimeSpan.FromMinutes(10);
