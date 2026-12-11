@@ -115,6 +115,23 @@ public partial class RegistryRepository(
                 });
             }
 
+            var repositoryNames = repositories.Select(r => r.Name).ToList();
+            var pullTotals = await context.ImagePullCounts
+                .AsNoTracking()
+                .Where(p => repositoryNames.Contains(p.Repository))
+                .GroupBy(p => p.Repository)
+                .Select(g => new { Repository = g.Key, PullCount = g.Sum(p => p.PullCount), LastPulledAt = g.Max(p => p.LastPulledAt) })
+                .ToDictionaryAsync(t => t.Repository, StringComparer.Ordinal);
+
+            foreach (var repository in repositories)
+            {
+                if (pullTotals.TryGetValue(repository.Name, out var totals))
+                {
+                    repository.PullCount = totals.PullCount;
+                    repository.LastPulledAt = totals.LastPulledAt;
+                }
+            }
+
             return Result<List<RegistryRepositoryDto>>.Success(
                 repositories.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList());
         }
@@ -286,12 +303,24 @@ public partial class RegistryRepository(
                 cache.Set(tagsCacheKey, tags, TagsCacheDuration);
             }
 
+            var pulls = await context.ImagePullCounts
+                .AsNoTracking()
+                .Where(p => p.Repository == repoName)
+                .ToListAsync();
+            var currentTags = tags.ToHashSet(StringComparer.Ordinal);
+
             return Result<RegistryRepositoryTagsDto>.Success(new RegistryRepositoryTagsDto
             {
                 Repository = repoName,
                 Tags = tags,
                 CanPush = canPush,
-                CanDelete = canDelete
+                CanDelete = canDelete,
+                PullCount = pulls.Sum(p => p.PullCount),
+                LastPulledAt = pulls.Count > 0 ? pulls.Max(p => p.LastPulledAt) : null,
+                TagPulls = pulls
+                    .Where(p => currentTags.Contains(p.Reference))
+                    .Select(p => new RegistryTagPullsDto { Tag = p.Reference, PullCount = p.PullCount, LastPulledAt = p.LastPulledAt })
+                    .ToList()
             });
         }
         catch (HttpRequestException ex)
@@ -645,6 +674,7 @@ public partial class RegistryRepository(
 
             var processed = 0;
             var processedEventIds = new List<string>();
+            var pullCounts = new PullCountBatch(cache);
             var outboundNotifications = new List<(string Action, string Actor, string RepoName, string Reference)>();
 
             foreach (var ev in envelope.Events)
@@ -735,6 +765,17 @@ public partial class RegistryRepository(
                     actor: new AuditActor(actorUserId, actorDisplay),
                     clientAddress: eventIp);
 
+                if (action == "pull")
+                {
+                    pullCounts.Observe(
+                        repoName,
+                        tag,
+                        digest,
+                        ev.Request?.Method,
+                        $"{actorDisplay}|{AuditService.FormatIp(eventIp)}|{ev.Request?.UserAgent}",
+                        ev.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow);
+                }
+
                 // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest
                 // and attestation without a tag. The image delete already produced a notification, so the tags the
                 // registry reports removing along with it would only repeat it.
@@ -753,7 +794,17 @@ public partial class RegistryRepository(
 
             if (processed > 0)
             {
+                // Audit rows and pull counts are stored in one transaction: if either fails, the registry resends the
+                // batch and finds neither half-written.
+                await using var transaction = pullCounts.HasCounts ? await context.Database.BeginTransactionAsync() : null;
                 await context.SaveChangesAsync();
+                if (transaction is not null)
+                {
+                    await SavePullCountsAsync(pullCounts);
+                    await transaction.CommitAsync();
+                }
+
+                pullCounts.Commit();
 
                 // Remember the events only once they are stored, so a batch that failed to save is processed again
                 // when the registry retries it.

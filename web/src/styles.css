@@ -274,6 +274,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   cursor: pointer; transition: background .1s;
 }
 .list-item:last-child { border-bottom: 0; }
+.pull-count { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; margin-left: 4px; }
 .list-item:hover { background: var(--hover); }
 .list-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .list-item.active { background: var(--accent-soft); border-left: 3px solid var(--accent); padding-left: 11px; }

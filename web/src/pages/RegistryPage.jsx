@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, formatBytes, formatDate } from '../api'
+import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Icon from '../components/Icon'
 
 export default function RegistryPage({ user, notify }) {
@@ -16,6 +16,8 @@ export default function RegistryPage({ user, notify }) {
   const [loadingTags, setLoadingTags] = useState(false)
   const [loadingManifest, setLoadingManifest] = useState(false)
   const [repoError, setRepoError] = useState('')
+
+  const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
 
   const host = window.location.host || 'registry.yourcompany.com'
   const isAdmin = user?.userType === 'Admin'
@@ -236,6 +238,13 @@ export default function RegistryPage({ user, notify }) {
                       {repo.canPull && <span className="badge info">pull</span>}
                       {repo.canPush && <span className="badge ok">push</span>}
                       {repo.canDelete && <span className="badge err">delete</span>}
+                      <span
+                        className="pull-count"
+                        aria-label={`${repo.pullCount} pulls`}
+                        title={`${repo.pullCount.toLocaleString()} pulls${repo.lastPulledAt ? `, last ${formatDate(repo.lastPulledAt)}` : ''}. ${PULL_COUNT_HINT}`}
+                      >
+                        <Icon name="download" size={12} /> {formatCount(repo.pullCount)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -280,6 +289,15 @@ export default function RegistryPage({ user, notify }) {
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
                     <Icon name="tag" size={14} />
                     <span className="mono" style={{ fontWeight: 600 }}>{tag}</span>
+                    {tagPulls[tag] && (
+                      <span
+                        className="pull-count"
+                        aria-label={`${tagPulls[tag].pullCount} pulls`}
+                        title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
+                      >
+                        <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
+                      </span>
+                    )}
                   </div>
                   <div className="row" style={{ gap: 4 }} onClick={(e) => e.stopPropagation()}>
                     <button
@@ -367,6 +385,17 @@ export default function RegistryPage({ user, notify }) {
                   <div className="meta-label">Created</div>
                   <div style={{ fontSize: 13, marginTop: 3 }}>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
                 </div>
+                {tagsData?.tags?.includes(manifest.reference) && (
+                  <div className="meta-card" title={PULL_COUNT_HINT}>
+                    <div className="meta-label">Pulls of this tag</div>
+                    <div style={{ fontSize: 13, marginTop: 3 }}>
+                      {(tagPulls[manifest.reference]?.pullCount || 0).toLocaleString()}
+                      {tagPulls[manifest.reference] && (
+                        <span className="muted"> · last {formatDate(tagPulls[manifest.reference].lastPulledAt)}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {manifest.layers?.length > 0 && (
                   <div className="meta-card">
                     <div className="meta-label">Layers</div>

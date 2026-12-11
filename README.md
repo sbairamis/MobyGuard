@@ -56,6 +56,7 @@ Organizations deploying private Docker registries typically face two limitations
   * Single-flight catalog discovery with 15-second caching, RFC 5988 pagination, live search, and force refresh.
   * OCI & Docker v2 manifest inspection with multi-architecture index platform switching (`linux/amd64`, `linux/arm64`, etc.), Buildx attestation classification, container configuration details, and layer breakdown.
   * Pending Garbage Collection tracking banner with one-click copyable CLI cleanup command and admin GC acknowledgment.
+  * **Pull counters** per repository and per tag, counted from registry notifications the way Docker Hub counts them: one pull per GET of an image manifest, so a pull that finds the image up to date (a `HEAD` only) and update checkers are not counted. Requires the registry notification endpoint below.
 
 * **Automated Tag & Repository Retention Policies**:
   * Pattern-scoped policies (`*`, `namespace/*`, exact repo) with configurable `Keep Last N` counts, `Max Age (Days)` thresholds, and comma-separated protected tag globs (e.g., `latest,v*,prod-*`).

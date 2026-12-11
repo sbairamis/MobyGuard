@@ -607,6 +607,109 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
     }
 
     [Fact]
+    public async Task PullCounts_CountOneGetOfAnImagePerPull_InTheShapeTheRegistrySendsThem()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var registry = _factory.CreateClient();
+        registry.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+        _factory.RegistryHandler.AddDemoTag("Release");
+        _factory.RegistryHandler.AddDemoTag("release");
+
+        const string index = "application/vnd.oci.image.index.v1+json";
+        const string manifest = "application/vnd.oci.image.manifest.v1+json";
+        const string indexDigest = "sha256:1851be5b74753a355e779d6657d8958e52cdc3c96333e8d1568aa8764d6db43d";
+        const string platformDigest = "sha256:9a02d613f3a6d99870f9a9dd74a8cd2fe7cd1e61ff8d0b44381464e26b8b8d0d";
+        var eventNumber = 0;
+
+        // One envelope per event, as registry:2 and registry:3 send them.
+        async Task Send(string method, string mediaType, string? tag, string digest, string ip,
+            string actor = "ci-bot", string userAgent = "containerd/2.1.4", string repository = "team-a/demo-app")
+        {
+            var res = await registry.PostAsJsonAsync("/api/v1/Registry/events", new RegistryEventEnvelopeDto
+            {
+                Events =
+                [
+                    new RegistryEventItemDto
+                    {
+                        Id = $"pull-{++eventNumber}",
+                        Action = "pull",
+                        Target = new RegistryEventTargetDto { MediaType = mediaType, Repository = repository, Tag = tag ?? string.Empty, Digest = digest },
+                        Request = new RegistryEventRequestDto { Method = method, Addr = $"{ip}:{40000 + eventNumber}", UserAgent = userAgent },
+                        Actor = new RegistryEventActorDto { Name = actor }
+                    }
+                ]
+            }, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        // containerd (Docker 29, Kubernetes) pulling a multi-platform tag: HEAD the tag, GET the index and the
+        // platform image by digest, then layers. One pull of v1.0.0.
+        await Send("HEAD", index, "v1.0.0", indexDigest, "198.51.100.1");
+        await Send("GET", index, null, indexDigest, "198.51.100.1");
+        await Send("GET", manifest, null, platformDigest, "198.51.100.1");
+        await Send("GET", "application/octet-stream", null, "sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd", "198.51.100.1");
+
+        // The same `docker pull` again, image already local: only the HEAD. Not a download, not counted
+        // (Docker Hub counts the same way); neither are update checkers polling with HEAD.
+        await Send("HEAD", index, "v1.0.0", indexDigest, "198.51.100.1");
+
+        // A second machine pulling at the same moment is its own pull; so is Docker's classic image store, which
+        // GETs the tag directly, then the platform image.
+        await Send("HEAD", index, "v1.0.0", indexDigest, "198.51.100.2");
+        await Send("GET", index, null, indexDigest, "198.51.100.2");
+        await Send("GET", index, "v1.0.0", indexDigest, "198.51.100.3", userAgent: "docker/27.5.1");
+        await Send("GET", manifest, null, platformDigest, "198.51.100.3", userAgent: "docker/27.5.1");
+
+        // Pinned by digest: counted against the digest, which shows in the repository total but under no tag.
+        await Send("HEAD", index, null, indexDigest, "198.51.100.4");
+        await Send("GET", index, null, indexDigest, "198.51.100.4");
+        await Send("GET", manifest, null, platformDigest, "198.51.100.4");
+
+        // The first machine pulls another tag right after: its HEAD resolves to an image that machine just fetched
+        // as a platform image, and the GET that follows is still this tag's pull. Fetching it again is not.
+        await Send("HEAD", manifest, "release", platformDigest, "198.51.100.1");
+        await Send("GET", manifest, null, platformDigest, "198.51.100.1");
+        await Send("GET", manifest, null, platformDigest, "198.51.100.1");
+
+        // Tags differing only by case are counted apart; MobyGuard's own reads never count.
+        await Send("GET", manifest, "Release", platformDigest, "198.51.100.5");
+        await Send("GET", manifest, "v1.0.0", platformDigest, "172.24.0.2", actor: "mobyguard-ui");
+
+        // The registry resending a batch it already delivered adds nothing.
+        var resent = await registry.PostAsJsonAsync("/api/v1/Registry/events", new RegistryEventEnvelopeDto
+        {
+            Events =
+            [
+                new RegistryEventItemDto
+                {
+                    Id = "pull-1",
+                    Action = "pull",
+                    Target = new RegistryEventTargetDto { MediaType = index, Repository = "team-a/demo-app", Tag = "v1.0.0", Digest = indexDigest },
+                    Request = new RegistryEventRequestDto { Method = "GET", Addr = "198.51.100.9:1" },
+                    Actor = new RegistryEventActorDto { Name = "ci-bot" }
+                }
+            ]
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, resent.StatusCode);
+
+        var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(
+            "/api/v1/Registry/tags?repositoryName=team-a/demo-app&refresh=true",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(tags);
+        Assert.Equal(6, tags.PullCount); // 3 of v1.0.0, 1 by digest, 1 each of Release and release
+        Assert.NotNull(tags.LastPulledAt);
+        Assert.Equal(
+            [("Release", 1L), ("release", 1L), ("v1.0.0", 3L)],
+            tags.TagPulls.Select(t => (t.Tag, t.PullCount)).OrderBy(t => t.Tag, StringComparer.Ordinal).ToList());
+
+        var repositories = await adminClient.GetFromJsonAsync<List<RegistryRepositoryDto>>(
+            "/api/v1/Registry/repositories?refresh=true",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(6, repositories!.Single(r => r.Name == "team-a/demo-app").PullCount);
+        Assert.Equal(0, repositories.Single(r => r.Name == "team-b/secret-app").PullCount);
+    }
+
+    [Fact]
     public async Task InternalRegistryCalls_AuthenticateAsMobyGuardUi_AndWebhookIgnoresPullAndDeleteFromMobyGuardUi()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
