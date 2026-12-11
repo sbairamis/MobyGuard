@@ -119,6 +119,16 @@ export function formatBytes(bytes) {
   return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
 }
 
+const compactNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+
+export function formatCount(n) {
+  return compactNumber.format(n || 0)
+}
+
+export const PULL_COUNT_HINT =
+  'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
+  'A pull that finds the image already up to date, and update checks, are not counted.'
+
 export function formatDate(iso) {
   if (!iso) return '—'
   const d = new Date(iso)

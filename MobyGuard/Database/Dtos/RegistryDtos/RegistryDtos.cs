@@ -6,6 +6,10 @@ public class RegistryRepositoryDto
     public bool CanPull { get; set; }
     public bool CanPush { get; set; }
     public bool CanDelete { get; set; }
+
+    /// <summary>Pulls of every tag and digest of the repository, including tags since deleted.</summary>
+    public long PullCount { get; set; }
+    public DateTime? LastPulledAt { get; set; }
 }
 
 public class RegistryRepositoryTagsDto
@@ -14,6 +18,20 @@ public class RegistryRepositoryTagsDto
     public List<string> Tags { get; set; } = [];
     public bool CanPush { get; set; }
     public bool CanDelete { get; set; }
+
+    /// <summary>Pulls of every tag and digest of the repository, including tags since deleted.</summary>
+    public long PullCount { get; set; }
+    public DateTime? LastPulledAt { get; set; }
+
+    /// <summary>Pulls by tag, for the tags in <see cref="Tags"/> that have been pulled.</summary>
+    public List<RegistryTagPullsDto> TagPulls { get; set; } = [];
+}
+
+public class RegistryTagPullsDto
+{
+    public string Tag { get; set; } = string.Empty;
+    public long PullCount { get; set; }
+    public DateTime LastPulledAt { get; set; }
 }
 
 public class RegistryManifestDto

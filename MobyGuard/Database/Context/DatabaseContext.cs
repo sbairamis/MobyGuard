@@ -7,6 +7,7 @@ namespace MobyGuard.Database.Context;
 public class DatabaseContext(DbContextOptions<DatabaseContext> options) : DbContext(options)
 {
     public DbSet<AuditLog> AuditLogs { get; set; }
+    public DbSet<ImagePullCount> ImagePullCounts { get; set; }
     public DbSet<RepositoryPermission> RepositoryPermissions { get; set; }
     public DbSet<RetentionPolicy> RetentionPolicies { get; set; }
     public DbSet<User> Users { get; set; }
@@ -55,6 +56,12 @@ public class DatabaseContext(DbContextOptions<DatabaseContext> options) : DbCont
             entity.HasIndex(log => log.Target);
             entity.HasIndex(log => log.ActorUserId);
             entity.HasIndex(log => log.TargetUserId);
+        });
+
+        modelBuilder.Entity<ImagePullCount>(entity =>
+        {
+            // Case-sensitive on purpose: OCI tags "Release" and "release" are different tags.
+            entity.HasIndex(p => new { p.Repository, p.Reference }).IsUnique();
         });
 
         modelBuilder.Entity<RetentionPolicy>(entity =>
