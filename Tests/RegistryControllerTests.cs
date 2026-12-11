@@ -705,7 +705,8 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         var repositories = await adminClient.GetFromJsonAsync<List<RegistryRepositoryDto>>(
             "/api/v1/Registry/repositories?refresh=true",
             TestContext.Current.CancellationToken);
-        Assert.Equal(6, repositories!.Single(r => r.Name == "team-a/demo-app").PullCount);
+        Assert.NotNull(repositories);
+        Assert.Equal(6, repositories.Single(r => r.Name == "team-a/demo-app").PullCount);
         Assert.Equal(0, repositories.Single(r => r.Name == "team-b/secret-app").PullCount);
     }
 
