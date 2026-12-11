@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -8,7 +9,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 using MobyGuard.Auth;
 using MobyGuard.Classes;
 using MobyGuard.Configuration;
@@ -71,9 +71,9 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
         var parts = jwt.Split('.');
         Assert.Equal(3, parts.Length);
 
-        var headerBytes = Base64UrlEncoder.DecodeBytes(parts[0]);
-        var payloadBytes = Base64UrlEncoder.DecodeBytes(parts[1]);
-        var signatureBytes = Base64UrlEncoder.DecodeBytes(parts[2]);
+        var headerBytes = Base64Url.DecodeFromChars(parts[0]);
+        var payloadBytes = Base64Url.DecodeFromChars(parts[1]);
+        var signatureBytes = Base64Url.DecodeFromChars(parts[2]);
 
         return (
             JsonDocument.Parse(headerBytes),
