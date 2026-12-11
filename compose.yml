@@ -13,8 +13,6 @@ services:
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
-    # Hardening: a read-only filesystem except the database volume and /tmp, no Linux capabilities, no privilege
-    # escalation, and a memory limit. The image already runs as an unprivileged user.
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -22,7 +20,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 512m
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/health"]
       interval: 30s

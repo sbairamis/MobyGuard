@@ -117,8 +117,6 @@ services:
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
-    # Hardening: a read-only filesystem except the database volume and /tmp, no Linux capabilities, no privilege
-    # escalation, and a memory limit. The image already runs as an unprivileged user.
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -126,7 +124,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 512m
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/health"]
       interval: 30s
@@ -149,7 +146,7 @@ Copy [`.env.example`](.env.example) to `.env` and adjust the values described un
 The port is published on `127.0.0.1` by default so that clients reach MobyGuard through your reverse proxy.
 
 The container is hardened: its filesystem is read-only except the database volume and `/tmp`, it has no Linux
-capabilities, it cannot gain privileges, and its memory is limited to 512 MB. The image runs as an unprivileged user.
+capabilities, and it cannot gain privileges. The image runs as an unprivileged user.
 
 The health check allows for slow moments: MobyGuard gets 60 seconds to start, including database migrations, and is
 marked unhealthy only after five failed checks in a row, about two and a half minutes.
