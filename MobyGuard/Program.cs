@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Claims;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -33,39 +32,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
                              | ForwardedHeaders.XForwardedProto;
     options.ForwardLimit = 1;
 
-    var trustedProxiesRaw = builder.Configuration[$"{nameof(HostingOptions)}:{nameof(HostingOptions.TrustedProxies)}"];
-    if (string.IsNullOrWhiteSpace(trustedProxiesRaw))
+    // MobyGuard runs behind a reverse proxy that reaches it over loopback or a private network, such as a Docker
+    // network. Forwarded headers are accepted from those addresses only, so a client that reaches MobyGuard
+    // directly from a public address cannot choose the IP or scheme MobyGuard records for it.
+    options.KnownProxies.Clear();
+    options.KnownIPNetworks.Clear();
+    foreach (var network in ForwardedHeadersSetup.TrustedProxyNetworks)
     {
-        return;
-    }
-
-    var entries = trustedProxiesRaw.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    foreach (var entry in entries)
-    {
-        if (entry == "*")
-        {
-            options.KnownIPNetworks.Clear();
-            options.KnownProxies.Clear();
-            return;
-        }
-
-        if (entry.Contains('/'))
-        {
-            if (!System.Net.IPNetwork.TryParse(entry, out var network))
-            {
-                throw new InvalidOperationException($"Invalid CIDR entry '{entry}' in HostingOptions:TrustedProxies.");
-            }
-
-            options.KnownIPNetworks.Add(network);
-        }
-        else if (IPAddress.TryParse(entry, out var ip))
-        {
-            options.KnownProxies.Add(ip);
-        }
-        else
-        {
-            throw new InvalidOperationException($"Invalid IP address '{entry}' in HostingOptions:TrustedProxies.");
-        }
+        options.KnownIPNetworks.Add(network);
     }
 });
 

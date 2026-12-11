@@ -122,7 +122,6 @@ services:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
-      HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
@@ -170,7 +169,6 @@ Open `http://localhost:5090` (or your HTTPS address), enter the token, and creat
 | `API_BIND_IP` | `127.0.0.1` | Host address the port is published on. |
 | `API_PORT` | `5090` | Host port. |
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain and keep `mobyguard;localhost`, which the health check and registry events use. |
-| `TRUSTED_PROXIES` | empty | Addresses or subnets of your reverse proxy, separated by commas. See [Reverse proxy and TLS](#reverse-proxy-and-tls). |
 | `CERTS_DIR` | `./certs` | Directory containing the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_URL` | `http://registry:5000` | Address MobyGuard uses to reach the registry. |
@@ -183,14 +181,12 @@ To run MobyGuard without Docker Compose, start from [`appsettings.example.json`]
 `docker login` sends credentials with HTTP Basic authentication, so in production serve MobyGuard and the registry
 over HTTPS through a reverse proxy.
 
-Set `TRUSTED_PROXIES` to the proxy's address or subnet. Without it, MobyGuard ignores `X-Forwarded-For` and
-`X-Forwarded-Proto`: audit entries and sign-in lockouts record the proxy's address instead of the client's, and
-session cookies are not marked `Secure`. Inside Docker the proxy does not connect from loopback, even when the port
-is bound to `127.0.0.1`. To find the subnet:
-
-```bash
-docker network inspect registry-net -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
-```
+MobyGuard takes the client's address and scheme from the proxy's `X-Forwarded-For` and `X-Forwarded-Proto` headers
+when the proxy connects from loopback or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
+`fc00::/7`), such as a Docker network shared with MobyGuard. Nothing needs to be configured. The headers are ignored
+from other addresses, so a client that reaches MobyGuard directly cannot choose the address recorded for it. If the
+proxy connects from a public address, audit entries and sign-in lockouts record the proxy's address instead of the
+client's, session cookies are not marked `Secure`, and MobyGuard logs a warning.
 
 Both examples below serve the registry and MobyGuard on one domain: requests under `/v2/` go to the registry and
 everything else goes to MobyGuard.

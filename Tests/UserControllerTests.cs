@@ -36,7 +36,7 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     private async Task<(HttpClient Client, HttpResponseMessage Response)> LoginClientFromAsync(string clientAddress, string username, string password)
     {
         var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Forwarded-For", clientAddress);
+        client.DefaultRequestHeaders.Add(CustomWebApplicationFactory.TestClientAddressHeader, clientAddress);
         var response = await client.PostAsJsonAsync(
             "/api/v1/User/login",
             new LoginUserDto { Username = username, Password = password },
@@ -47,7 +47,7 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     private Task<HttpResponseMessage> LoginFromAsync(string clientAddress, string username, string password)
     {
         var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Forwarded-For", clientAddress);
+        client.DefaultRequestHeaders.Add(CustomWebApplicationFactory.TestClientAddressHeader, clientAddress);
         return client.PostAsJsonAsync(
             "/api/v1/User/login",
             new LoginUserDto { Username = username, Password = password },
@@ -862,11 +862,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     }
 
     [Fact]
-    public async Task ForwardedHeaders_IgnoresSpoofedXForwardedFor_WhenTrustedProxiesIsDefault()
+    public async Task ForwardedHeaders_AreIgnored_SoASpoofedXForwardedForCannotDodgeTheLockout()
     {
         using var strictFactory = _factory.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("HostingOptions:TrustedProxies", "");
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IStartupFilter>(new FakeRemoteIpStartupFilter(IPAddress.Parse("203.0.113.50")));
@@ -875,7 +874,7 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var client = strictFactory.CreateClient();
 
-        // Rotating spoofed X-Forwarded-For headers from an untrusted remote IP must NOT bypass login lockout.
+        // MobyGuard uses the connection's address only: rotating X-Forwarded-For values must not bypass the lockout.
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
@@ -899,37 +898,36 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     }
 
     [Fact]
-    public async Task ForwardedHeaders_AcceptsValidTrustedProxyIpAndCidr_AndRejectsInvalidEntries()
+    public async Task ForwardedHeaders_FromAProxyOnAPrivateNetwork_SetTheClientAddressAndScheme()
     {
-        using var validFactory = _factory.WithWebHostBuilder(builder =>
+        // A reverse proxy on a Docker network (172.16.0.0/12) terminates TLS and forwards two different clients.
+        async Task<HttpResponseMessage> LoginThroughProxyAsync(string clientAddress, string password)
         {
-            builder.UseSetting("HostingOptions:TrustedProxies", "10.0.0.5, 172.20.0.0/16");
-            builder.ConfigureServices(services =>
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
             {
-                services.AddSingleton<IStartupFilter>(new FakeRemoteIpStartupFilter(IPAddress.Parse("172.20.0.10")));
-            });
-        });
+                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = password })
+            };
+            req.Headers.Add(CustomWebApplicationFactory.TestClientAddressHeader, "172.20.0.10");
+            req.Headers.Add("X-Forwarded-For", clientAddress);
+            req.Headers.Add("X-Forwarded-Proto", "https");
+            return await _factory.CreateClient().SendAsync(req, TestContext.Current.CancellationToken);
+        }
 
-        var client = validFactory.CreateClient();
-        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
+        for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            Content = JsonContent.Create(new LoginUserDto { Username = "Admin", Password = "admin" })
-        };
-        req.Headers.Add("X-Forwarded-For", "198.51.100.42");
-        var res = await client.SendAsync(req, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginThroughProxyAsync("198.51.100.71", "wrong-password")).StatusCode);
+        }
 
-        using var invalidFactory = _factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("HostingOptions:TrustedProxies", "not-an-ip");
-        });
-        Assert.Throws<InvalidOperationException>(() => invalidFactory.CreateClient());
+        // The client that guessed is locked out; another client behind the same proxy is not.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginThroughProxyAsync("198.51.100.71", "user")).StatusCode);
+        var otherClient = await LoginThroughProxyAsync("198.51.100.72", "user");
+        Assert.Equal(HttpStatusCode.OK, otherClient.StatusCode);
 
-        using var invalidCidrFactory = _factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("HostingOptions:TrustedProxies", "172.20.0.0/99");
-        });
-        Assert.Throws<InvalidOperationException>(() => invalidCidrFactory.CreateClient());
+        // The proxy reached by the browser used https: the session cookie is Secure and HSTS is sent.
+        var sessionCookie = otherClient.Headers.GetValues("Set-Cookie")
+            .Single(c => c.StartsWith("mobyguard_session=", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("secure", sessionCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.True(otherClient.Headers.Contains("Strict-Transport-Security"));
     }
 
     [Fact]
