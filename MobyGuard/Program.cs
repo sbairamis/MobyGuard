@@ -101,6 +101,7 @@ builder.Services.AddSingleton<SessionCacheService>();
 builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<CredentialVerifier>();
+builder.Services.AddSingleton<RegistryEventAuthenticator>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>

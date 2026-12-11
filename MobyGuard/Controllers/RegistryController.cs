@@ -1,13 +1,18 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MobyGuard.Auth;
+using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.RegistryDtos;
+using MobyGuard.Enumerators;
 using MobyGuard.Repos;
 
 namespace MobyGuard.Controllers;
 
 [Authorize(Roles = $"{Roles.Admin}, {Roles.User}")]
-public class RegistryController(RegistryRepository repository, RegistryEventRepository events) : CustomBaseController
+public class RegistryController(
+    RegistryRepository repository,
+    RegistryEventRepository events,
+    RegistryEventAuthenticator eventAuthenticator) : CustomBaseController
 {
     [HttpGet("repositories")]
     [ProducesResponseType(typeof(List<RegistryRepositoryDto>), StatusCodes.Status200OK)]
@@ -99,26 +104,12 @@ public class RegistryController(RegistryRepository repository, RegistryEventRepo
     public async Task<ActionResult<RegistryWebhookResultDto>> ReceiveWebhookEvents(
         [FromBody] RegistryEventEnvelopeDto? envelope)
     {
-        string? providedSecret = null;
-
-        if (Request.Headers.TryGetValue("X-Registry-Webhook-Secret", out var customSecret)
-            && !string.IsNullOrWhiteSpace(customSecret))
+        if (!eventAuthenticator.IsAuthorized(Request))
         {
-            providedSecret = customSecret.ToString().Trim();
-        }
-        else if (Request.Headers.TryGetValue("Authorization", out var authHeader))
-        {
-            var raw = authHeader.ToString().Trim();
-            if (raw.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            {
-                providedSecret = raw["Bearer ".Length..].Trim();
-            }
+            return HandleResult(Result.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials));
         }
 
-        var result = await events.ProcessEvents(
-            envelope,
-            providedSecret,
-            HttpContext.Connection.RemoteIpAddress);
+        var result = await events.ProcessEvents(envelope, HttpContext.Connection.RemoteIpAddress);
 
         return HandleResult(result);
     }

@@ -1,10 +1,6 @@
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Options;
 using MobyGuard.Classes;
-using MobyGuard.Configuration;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Enumerators;
@@ -21,30 +17,14 @@ namespace MobyGuard.Repos;
 public partial class RegistryEventRepository(
     DatabaseContext context,
     IMemoryCache cache,
-    IOptions<RegistryTokenOptions> registryOptions,
     RegistryRepository registry,
     OutboundWebhookQueue webhookQueue,
     AuditService audit)
 {
-    private readonly RegistryTokenOptions _options = registryOptions.Value;
-
     public async Task<Result<RegistryWebhookResultDto>> ProcessEvents(
         RegistryEventEnvelopeDto? envelope,
-        string? providedSecret,
         IPAddress? callerAddress)
     {
-        if (string.IsNullOrWhiteSpace(_options.WebhookSecret) || string.IsNullOrEmpty(providedSecret))
-        {
-            return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-        }
-
-        var expectedBytes = Encoding.UTF8.GetBytes(_options.WebhookSecret);
-        var actualBytes = Encoding.UTF8.GetBytes(providedSecret);
-        if (!CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes))
-        {
-            return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-        }
-
         if (envelope?.Events is null || envelope.Events.Count == 0)
         {
             return Result<RegistryWebhookResultDto>.Success(new RegistryWebhookResultDto { ProcessedEvents = 0 });
