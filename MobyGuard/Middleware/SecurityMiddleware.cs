@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using MobyGuard.Services;
 
 namespace MobyGuard.Middleware;
 
@@ -63,7 +64,7 @@ public static class SecurityMiddlewareExtensions
                     "Ignoring X-Forwarded-For/X-Forwarded-Proto from {RemoteIp}: forwarded headers are accepted only from loopback and private network addresses. "
                     + "If this is your reverse proxy, every client appears with its IP in audit logs and login lockouts, and session cookies are not marked Secure. "
                     + "Connect the proxy to MobyGuard over a private network, such as a shared Docker network.",
-                    context.Connection.RemoteIpAddress);
+                    AuditService.FormatIp(context.Connection.RemoteIpAddress));
             }
 
             await next();

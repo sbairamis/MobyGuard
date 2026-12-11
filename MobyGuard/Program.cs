@@ -24,8 +24,6 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
                        ?? throw new InvalidOperationException("Connection string 'DefaultConnection' could not be found.");
 
 builder.Services.AddValidatedOptions<RegistryTokenOptions>();
-builder.Services.AddValidatedOptions<HostingOptions>();
-
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
@@ -225,6 +223,6 @@ app.MapControllers();
 
 app.MapFallbackToFile("index.html");
 
-var hostingOptions = app.Services.GetRequiredService<IOptions<HostingOptions>>().Value;
-
-app.Run($"{hostingOptions.Scheme}://{hostingOptions.Ip}:{hostingOptions.Port}");
+// Listens where ASP.NET Core does by default: port 8080 in the container (ASPNETCORE_HTTP_PORTS, set by the
+// .NET base image). ASPNETCORE_URLS or ASPNETCORE_HTTP_PORTS change it.
+app.Run();
