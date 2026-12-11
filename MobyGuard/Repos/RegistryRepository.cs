@@ -141,11 +141,6 @@ public partial class RegistryRepository(
             logger.LogWarning(ex, "Unable to reach upstream Docker Registry at {RegistryUrl}", _options.RegistryUrl);
             return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while listing registry repositories for user {CallerId}", callerId);
-            return Result<List<RegistryRepositoryDto>>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
     }
 
     /// <summary>Every repository in the registry catalog (unfiltered), cached briefly.</summary>
@@ -332,11 +327,6 @@ public partial class RegistryRepository(
             logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching tags for {Repository}", LogSanitizer.Clean(repository));
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while listing tags for repository {Repository}", LogSanitizer.Clean(repository));
-            return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
     }
 
     public async Task<Result<RegistryManifestDto>> GetManifest(
@@ -491,15 +481,6 @@ public partial class RegistryRepository(
                 LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(
-                ex,
-                "An unexpected error occurred while fetching manifest {Repository}:{Reference}",
-                LogSanitizer.Clean(repository),
-                LogSanitizer.Clean(reference));
-            return Result<RegistryManifestDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
     }
 
     public async Task<Result> DeleteManifest(string repository, string reference, int callerId, IPAddress? clientAddress)
@@ -541,15 +522,6 @@ public partial class RegistryRepository(
                 LogSanitizer.Clean(repository),
                 LogSanitizer.Clean(reference));
             return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(
-                ex,
-                "An unexpected error occurred while deleting manifest {Repository}:{Reference}",
-                LogSanitizer.Clean(repository),
-                LogSanitizer.Clean(reference));
-            return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
 
@@ -659,204 +631,196 @@ public partial class RegistryRepository(
         string? providedSecret,
         IPAddress? callerAddress)
     {
-        try
+        if (string.IsNullOrWhiteSpace(_options.WebhookSecret) || string.IsNullOrEmpty(providedSecret))
         {
-            if (string.IsNullOrWhiteSpace(_options.WebhookSecret) || string.IsNullOrEmpty(providedSecret))
-            {
-                return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            var expectedBytes = Encoding.UTF8.GetBytes(_options.WebhookSecret);
-            var actualBytes = Encoding.UTF8.GetBytes(providedSecret);
-            if (!CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes))
-            {
-                return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            if (envelope?.Events is null || envelope.Events.Count == 0)
-            {
-                return Result<RegistryWebhookResultDto>.Success(new RegistryWebhookResultDto { ProcessedEvents = 0 });
-            }
-
-            var actorNames = envelope.Events
-                .Select(e => e.Actor?.Name?.Trim())
-                .Where(name => !string.IsNullOrWhiteSpace(name) && !string.Equals(name, InternalRegistryActor, StringComparison.OrdinalIgnoreCase))
-                .Select(name => name!.ToLowerInvariant())
-                .Distinct()
-                .ToList();
-
-            var actorUserIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            if (actorNames.Count > 0)
-            {
-                var matchedUsers = await context.Users
-                    .AsNoTracking()
-                    .Where(u => actorNames.Contains(u.Username.ToLower()))
-                    .Select(u => new { u.Id, u.Username })
-                    .ToListAsync();
-
-                foreach (var matched in matchedUsers)
-                {
-                    actorUserIds[matched.Username] = matched.Id;
-                }
-            }
-
-            var processed = 0;
-            var processedEventIds = new List<string>();
-            var pullCounts = new PullCountBatch(cache);
-            var outboundNotifications = new List<(string Action, string Actor, string RepoName, string Reference)>();
-
-            foreach (var ev in envelope.Events)
-            {
-                if (ev.Target is null || string.IsNullOrWhiteSpace(ev.Target.Repository))
-                {
-                    continue;
-                }
-
-                // The registry resends a whole batch when MobyGuard's answer is slow or lost. Events it already
-                // recorded are acknowledged again without writing a second audit row or notification.
-                var eventId = ev.Id?.Trim() ?? string.Empty;
-                if (eventId.Length > 0 && (cache.TryGetValue(GetProcessedEventCacheKey(eventId), out _) || processedEventIds.Contains(eventId)))
-                {
-                    continue;
-                }
-
-                var actorName = ev.Actor?.Name?.Trim();
-                if (string.Equals(actorName, InternalRegistryActor, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
-                if (!IsManifestOrTagEvent(action, ev.Target))
-                {
-                    continue;
-                }
-
-                var tag = ev.Target.Tag?.Trim() ?? string.Empty;
-                var digest = ev.Target.Digest?.Trim() ?? string.Empty;
-                var requestId = ev.Request?.Id?.Trim() ?? string.Empty;
-
-                // A delete carrying only a tag is the registry removing that tag. When it follows a delete by digest
-                // in the same HTTP request, it is one of the tags that went with that image; otherwise someone
-                // deleted the tag on its own (registry:3), which leaves the image in place.
-                string? deletedWithDigest = null;
-                AuditLogEnums.Description? description = action switch
-                {
-                    "push" => AuditLogEnums.Description.Manifest_Pushed,
-                    "pull" => AuditLogEnums.Description.Manifest_Pulled,
-                    "delete" when tag.Length > 0 => AuditLogEnums.Description.Tag_Deleted,
-                    "delete" => AuditLogEnums.Description.Manifest_Deleted,
-                    _ => null
-                };
-
-                if (!description.HasValue)
-                {
-                    continue;
-                }
-
-                var repoName = ev.Target.Repository.Trim().Trim('/');
-                var reference = tag.Length > 0 ? tag : digest;
-
-                if (description == AuditLogEnums.Description.Manifest_Deleted && requestId.Length > 0)
-                {
-                    cache.Set(GetDeleteRequestCacheKey(requestId), digest, DeleteRequestCorrelationWindow);
-                }
-                else if (description == AuditLogEnums.Description.Tag_Deleted && requestId.Length > 0)
-                {
-                    deletedWithDigest = cache.Get<string>(GetDeleteRequestCacheKey(requestId));
-                }
-
-                if (action is "push" or "delete")
-                {
-                    InvalidateRepositoryCache(repoName);
-                }
-
-                var extractedIp = ExtractClientIpFromAddr(ev.Request?.Addr);
-                var eventIp = extractedIp is not null && IPAddress.TryParse(extractedIp, out var parsedEventIp)
-                    ? parsedEventIp
-                    : callerAddress;
-
-                var actorDisplay = !string.IsNullOrWhiteSpace(actorName) ? actorName : AuditService.AnonymousActor;
-                int? actorUserId = !string.IsNullOrWhiteSpace(actorName) && actorUserIds.TryGetValue(actorName, out var matchedId)
-                    ? matchedId
-                    : null;
-
-                audit.Record(
-                    description.Value,
-                    repository: !string.IsNullOrWhiteSpace(reference) ? $"{repoName}:{reference}" : repoName,
-                    actions: action,
-                    details: description == AuditLogEnums.Description.Tag_Deleted
-                        ? deletedWithDigest is not null
-                            ? $"Removed together with image {deletedWithDigest}"
-                            : "Tag removed; the image it pointed to was not deleted"
-                        : null,
-                    actor: new AuditActor(actorUserId, actorDisplay),
-                    clientAddress: eventIp);
-
-                if (action == "pull")
-                {
-                    pullCounts.Observe(
-                        repoName,
-                        tag,
-                        digest,
-                        ev.Request?.Method,
-                        $"{actorDisplay}|{AuditService.FormatIp(eventIp)}|{ev.Request?.UserAgent}",
-                        ev.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow);
-                }
-
-                // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest
-                // and attestation without a tag. The image delete already produced a notification, so the tags the
-                // registry reports removing along with it would only repeat it.
-                if ((action == "push" && tag.Length > 0) || (action == "delete" && deletedWithDigest is null))
-                {
-                    outboundNotifications.Add((action, actorDisplay, repoName, reference));
-                }
-
-                if (eventId.Length > 0)
-                {
-                    processedEventIds.Add(eventId);
-                }
-
-                processed++;
-            }
-
-            if (processed > 0)
-            {
-                // Audit rows and pull counts are stored in one transaction: if either fails, the registry resends the
-                // batch and finds neither half-written.
-                await using var transaction = pullCounts.HasCounts ? await context.Database.BeginTransactionAsync() : null;
-                await context.SaveChangesAsync();
-                if (transaction is not null)
-                {
-                    await SavePullCountsAsync(pullCounts);
-                    await transaction.CommitAsync();
-                }
-
-                pullCounts.Commit();
-
-                // Remember the events only once they are stored, so a batch that failed to save is processed again
-                // when the registry retries it.
-                foreach (var eventId in processedEventIds)
-                {
-                    cache.Set(GetProcessedEventCacheKey(eventId), true, ProcessedEventRetention);
-                }
-
-                foreach (var item in outboundNotifications)
-                {
-                    webhookQueue.Enqueue(item.Action, item.Actor, item.RepoName, item.Reference);
-                }
-            }
-
-            return Result<RegistryWebhookResultDto>.Success(new RegistryWebhookResultDto
-            {
-                ProcessedEvents = processed
-            });
+            return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
-        catch (Exception ex)
+
+        var expectedBytes = Encoding.UTF8.GetBytes(_options.WebhookSecret);
+        var actualBytes = Encoding.UTF8.GetBytes(providedSecret);
+        if (!CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes))
         {
-            logger.LogError(ex, "An unexpected error occurred while processing registry webhook events");
-            return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            return Result<RegistryWebhookResultDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
+
+        if (envelope?.Events is null || envelope.Events.Count == 0)
+        {
+            return Result<RegistryWebhookResultDto>.Success(new RegistryWebhookResultDto { ProcessedEvents = 0 });
+        }
+
+        var actorNames = envelope.Events
+            .Select(e => e.Actor?.Name?.Trim())
+            .Where(name => !string.IsNullOrWhiteSpace(name) && !string.Equals(name, InternalRegistryActor, StringComparison.OrdinalIgnoreCase))
+            .Select(name => name!.ToLowerInvariant())
+            .Distinct()
+            .ToList();
+
+        var actorUserIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (actorNames.Count > 0)
+        {
+            var matchedUsers = await context.Users
+                .AsNoTracking()
+                .Where(u => actorNames.Contains(u.Username.ToLower()))
+                .Select(u => new { u.Id, u.Username })
+                .ToListAsync();
+
+            foreach (var matched in matchedUsers)
+            {
+                actorUserIds[matched.Username] = matched.Id;
+            }
+        }
+
+        var processed = 0;
+        var processedEventIds = new List<string>();
+        var pullCounts = new PullCountBatch(cache);
+        var outboundNotifications = new List<(string Action, string Actor, string RepoName, string Reference)>();
+
+        foreach (var ev in envelope.Events)
+        {
+            if (ev.Target is null || string.IsNullOrWhiteSpace(ev.Target.Repository))
+            {
+                continue;
+            }
+
+            // The registry resends a whole batch when MobyGuard's answer is slow or lost. Events it already
+            // recorded are acknowledged again without writing a second audit row or notification.
+            var eventId = ev.Id?.Trim() ?? string.Empty;
+            if (eventId.Length > 0 && (cache.TryGetValue(GetProcessedEventCacheKey(eventId), out _) || processedEventIds.Contains(eventId)))
+            {
+                continue;
+            }
+
+            var actorName = ev.Actor?.Name?.Trim();
+            if (string.Equals(actorName, InternalRegistryActor, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var action = ev.Action?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (!IsManifestOrTagEvent(action, ev.Target))
+            {
+                continue;
+            }
+
+            var tag = ev.Target.Tag?.Trim() ?? string.Empty;
+            var digest = ev.Target.Digest?.Trim() ?? string.Empty;
+            var requestId = ev.Request?.Id?.Trim() ?? string.Empty;
+
+            // A delete carrying only a tag is the registry removing that tag. When it follows a delete by digest
+            // in the same HTTP request, it is one of the tags that went with that image; otherwise someone
+            // deleted the tag on its own (registry:3), which leaves the image in place.
+            string? deletedWithDigest = null;
+            AuditLogEnums.Description? description = action switch
+            {
+                "push" => AuditLogEnums.Description.Manifest_Pushed,
+                "pull" => AuditLogEnums.Description.Manifest_Pulled,
+                "delete" when tag.Length > 0 => AuditLogEnums.Description.Tag_Deleted,
+                "delete" => AuditLogEnums.Description.Manifest_Deleted,
+                _ => null
+            };
+
+            if (!description.HasValue)
+            {
+                continue;
+            }
+
+            var repoName = ev.Target.Repository.Trim().Trim('/');
+            var reference = tag.Length > 0 ? tag : digest;
+
+            if (description == AuditLogEnums.Description.Manifest_Deleted && requestId.Length > 0)
+            {
+                cache.Set(GetDeleteRequestCacheKey(requestId), digest, DeleteRequestCorrelationWindow);
+            }
+            else if (description == AuditLogEnums.Description.Tag_Deleted && requestId.Length > 0)
+            {
+                deletedWithDigest = cache.Get<string>(GetDeleteRequestCacheKey(requestId));
+            }
+
+            if (action is "push" or "delete")
+            {
+                InvalidateRepositoryCache(repoName);
+            }
+
+            var extractedIp = ExtractClientIpFromAddr(ev.Request?.Addr);
+            var eventIp = extractedIp is not null && IPAddress.TryParse(extractedIp, out var parsedEventIp)
+                ? parsedEventIp
+                : callerAddress;
+
+            var actorDisplay = !string.IsNullOrWhiteSpace(actorName) ? actorName : AuditService.AnonymousActor;
+            int? actorUserId = !string.IsNullOrWhiteSpace(actorName) && actorUserIds.TryGetValue(actorName, out var matchedId)
+                ? matchedId
+                : null;
+
+            audit.Record(
+                description.Value,
+                repository: !string.IsNullOrWhiteSpace(reference) ? $"{repoName}:{reference}" : repoName,
+                actions: action,
+                details: description == AuditLogEnums.Description.Tag_Deleted
+                    ? deletedWithDigest is not null
+                        ? $"Removed together with image {deletedWithDigest}"
+                        : "Tag removed; the image it pointed to was not deleted"
+                    : null,
+                actor: new AuditActor(actorUserId, actorDisplay),
+                clientAddress: eventIp);
+
+            if (action == "pull")
+            {
+                pullCounts.Observe(
+                    repoName,
+                    tag,
+                    digest,
+                    ev.Request?.Method,
+                    $"{actorDisplay}|{AuditService.FormatIp(eventIp)}|{ev.Request?.UserAgent}",
+                    ev.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow);
+            }
+
+            // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest
+            // and attestation without a tag. The image delete already produced a notification, so the tags the
+            // registry reports removing along with it would only repeat it.
+            if ((action == "push" && tag.Length > 0) || (action == "delete" && deletedWithDigest is null))
+            {
+                outboundNotifications.Add((action, actorDisplay, repoName, reference));
+            }
+
+            if (eventId.Length > 0)
+            {
+                processedEventIds.Add(eventId);
+            }
+
+            processed++;
+        }
+
+        if (processed > 0)
+        {
+            // Audit rows and pull counts are stored in one transaction: if either fails, the registry resends the
+            // batch and finds neither half-written.
+            await using var transaction = pullCounts.HasCounts ? await context.Database.BeginTransactionAsync() : null;
+            await context.SaveChangesAsync();
+            if (transaction is not null)
+            {
+                await SavePullCountsAsync(pullCounts);
+                await transaction.CommitAsync();
+            }
+
+            pullCounts.Commit();
+
+            // Remember the events only once they are stored, so a batch that failed to save is processed again
+            // when the registry retries it.
+            foreach (var eventId in processedEventIds)
+            {
+                cache.Set(GetProcessedEventCacheKey(eventId), true, ProcessedEventRetention);
+            }
+
+            foreach (var item in outboundNotifications)
+            {
+                webhookQueue.Enqueue(item.Action, item.Actor, item.RepoName, item.Reference);
+            }
+        }
+
+        return Result<RegistryWebhookResultDto>.Success(new RegistryWebhookResultDto
+        {
+            ProcessedEvents = processed
+        });
     }
 
     /// <summary>How long a processed registry event id is remembered, to ignore the registry resending it.</summary>
@@ -891,72 +855,56 @@ public partial class RegistryRepository(
 
     public async Task<Result<RegistryGarbageCollectionStatusDto>> GetGarbageCollectionStatus()
     {
-        try
+        var gcAckDescription = nameof(AuditLogEnums.Description.Garbage_Collection_Acknowledged);
+        var deletedDescription = nameof(AuditLogEnums.Description.Manifest_Deleted);
+
+        var lastAck = await context.AuditLogs
+            .AsNoTracking()
+            .Where(l => l.Description == gcAckDescription)
+            .OrderByDescending(l => l.Id)
+            .FirstOrDefaultAsync();
+
+        var deletedQuery = context.AuditLogs
+            .AsNoTracking()
+            .Where(l => l.Description == deletedDescription);
+
+        if (lastAck is not null)
         {
-            var gcAckDescription = nameof(AuditLogEnums.Description.Garbage_Collection_Acknowledged);
-            var deletedDescription = nameof(AuditLogEnums.Description.Manifest_Deleted);
-
-            var lastAck = await context.AuditLogs
-                .AsNoTracking()
-                .Where(l => l.Description == gcAckDescription)
-                .OrderByDescending(l => l.Id)
-                .FirstOrDefaultAsync();
-
-            var deletedQuery = context.AuditLogs
-                .AsNoTracking()
-                .Where(l => l.Description == deletedDescription);
-
-            if (lastAck is not null)
-            {
-                deletedQuery = deletedQuery.Where(l => l.Id > lastAck.Id);
-            }
-
-            var pendingCount = await deletedQuery.CountAsync();
-            var lastDeleted = pendingCount > 0
-                ? await deletedQuery.OrderByDescending(l => l.Id).Select(l => (DateTime?)l.CreatedAt).FirstOrDefaultAsync()
-                : null;
-
-            return Result<RegistryGarbageCollectionStatusDto>.Success(new RegistryGarbageCollectionStatusDto
-            {
-                PendingDeletedManifestsCount = pendingCount,
-                LastDeletedAt = lastDeleted,
-                LastAcknowledgedAt = lastAck?.CreatedAt,
-                LastAcknowledgedBy = lastAck?.Username
-            });
+            deletedQuery = deletedQuery.Where(l => l.Id > lastAck.Id);
         }
-        catch (Exception ex)
+
+        var pendingCount = await deletedQuery.CountAsync();
+        var lastDeleted = pendingCount > 0
+            ? await deletedQuery.OrderByDescending(l => l.Id).Select(l => (DateTime?)l.CreatedAt).FirstOrDefaultAsync()
+            : null;
+
+        return Result<RegistryGarbageCollectionStatusDto>.Success(new RegistryGarbageCollectionStatusDto
         {
-            logger.LogError(ex, "An unexpected error occurred while reading garbage collection status");
-            return Result<RegistryGarbageCollectionStatusDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
+            PendingDeletedManifestsCount = pendingCount,
+            LastDeletedAt = lastDeleted,
+            LastAcknowledgedAt = lastAck?.CreatedAt,
+            LastAcknowledgedBy = lastAck?.Username
+        });
     }
 
     public async Task<Result<RegistryGarbageCollectionStatusDto>> AcknowledgeGarbageCollection(int callerId, IPAddress? clientAddress)
     {
-        try
+        var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);
+        if (user is null)
         {
-            var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);
-            if (user is null)
-            {
-                return Result<RegistryGarbageCollectionStatusDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
-            }
-
-            audit.Record(
-                AuditLogEnums.Description.Garbage_Collection_Acknowledged,
-                repository: "registry",
-                actions: "gc",
-                actor: new AuditActor(user.Id, user.Username),
-                clientAddress: clientAddress);
-
-            await context.SaveChangesAsync();
-
-            return await GetGarbageCollectionStatus();
+            return Result<RegistryGarbageCollectionStatusDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while acknowledging garbage collection");
-            return Result<RegistryGarbageCollectionStatusDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
+
+        audit.Record(
+            AuditLogEnums.Description.Garbage_Collection_Acknowledged,
+            repository: "registry",
+            actions: "gc",
+            actor: new AuditActor(user.Id, user.Username),
+            clientAddress: clientAddress);
+
+        await context.SaveChangesAsync();
+
+        return await GetGarbageCollectionStatus();
     }
 
     private static string? ExtractClientIpFromAddr(string? addr)

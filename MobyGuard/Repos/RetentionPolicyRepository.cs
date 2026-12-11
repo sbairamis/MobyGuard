@@ -27,191 +27,151 @@ public class RetentionPolicyRepository(
 
     public async Task<Result<List<RetentionPolicyDto>>> GetAll()
     {
-        try
-        {
-            var policies = await context.RetentionPolicies
-                .AsNoTracking()
-                .OrderBy(p => p.Id)
-                .Select(ToDto)
-                .ToListAsync();
+        var policies = await context.RetentionPolicies
+            .AsNoTracking()
+            .OrderBy(p => p.Id)
+            .Select(ToDto)
+            .ToListAsync();
 
-            return Result<List<RetentionPolicyDto>>.Success(policies);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while fetching retention policies.");
-            return Result<List<RetentionPolicyDto>>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
+        return Result<List<RetentionPolicyDto>>.Success(policies);
     }
 
     public async Task<Result<RetentionPolicyDto>> GetById(int id)
     {
-        try
-        {
-            var policy = await context.RetentionPolicies
-                .AsNoTracking()
-                .Where(p => p.Id == id)
-                .Select(ToDto)
-                .FirstOrDefaultAsync();
+        var policy = await context.RetentionPolicies
+            .AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(ToDto)
+            .FirstOrDefaultAsync();
 
-            if (policy is null)
-            {
-                return Result<RetentionPolicyDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
-            }
-
-            return Result<RetentionPolicyDto>.Success(policy);
-        }
-        catch (Exception ex)
+        if (policy is null)
         {
-            logger.LogError(ex, "An unexpected error occurred while fetching retention policy {Id}.", id);
-            return Result<RetentionPolicyDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            return Result<RetentionPolicyDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
         }
+
+        return Result<RetentionPolicyDto>.Success(policy);
     }
 
     public async Task<Result<RetentionPolicyDto>> Add(SaveRetentionPolicyDto dto)
     {
-        try
+        var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
+        if (validationError is not null)
         {
-            var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
-            if (validationError is not null)
-            {
-                return Result<RetentionPolicyDto>.Failure(RepositoryStatus.BadRequest, validationError);
-            }
-
-            if (await context.RetentionPolicies.AnyAsync(p => p.Name == normalizedName))
-            {
-                return Result<RetentionPolicyDto>.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionPolicyExists);
-            }
-
-            var entity = new RetentionPolicy
-            {
-                Name = normalizedName,
-                RepositoryPattern = normalizedPattern,
-                KeepLastCount = dto.KeepLastCount,
-                MaxAgeDays = dto.MaxAgeDays,
-                ProtectedTagPatterns = normalizedProtected,
-                IsEnabled = dto.IsEnabled,
-                RunIntervalHours = dto.RunIntervalHours,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
-            };
-            entity.NextRunAt = ComputeNextRunAt(entity, entity.CreatedAt);
-
-            context.RetentionPolicies.Add(entity);
-
-            audit.Record(
-                AuditLogEnums.Description.Retention_Policy_Created,
-                target: entity.Name,
-                repository: entity.RepositoryPattern,
-                details: DescribePolicy(entity));
-
-            await context.SaveChangesAsync();
-
-            return Result<RetentionPolicyDto>.Success(MapToDto(entity));
+            return Result<RetentionPolicyDto>.Failure(RepositoryStatus.BadRequest, validationError);
         }
-        catch (Exception ex)
+
+        if (await context.RetentionPolicies.AnyAsync(p => p.Name == normalizedName))
         {
-            logger.LogError(ex, "An unexpected error occurred while creating retention policy '{Name}'.", LogSanitizer.Clean(dto.Name));
-            return Result<RetentionPolicyDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            return Result<RetentionPolicyDto>.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionPolicyExists);
         }
+
+        var entity = new RetentionPolicy
+        {
+            Name = normalizedName,
+            RepositoryPattern = normalizedPattern,
+            KeepLastCount = dto.KeepLastCount,
+            MaxAgeDays = dto.MaxAgeDays,
+            ProtectedTagPatterns = normalizedProtected,
+            IsEnabled = dto.IsEnabled,
+            RunIntervalHours = dto.RunIntervalHours,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        entity.NextRunAt = ComputeNextRunAt(entity, entity.CreatedAt);
+
+        context.RetentionPolicies.Add(entity);
+
+        audit.Record(
+            AuditLogEnums.Description.Retention_Policy_Created,
+            target: entity.Name,
+            repository: entity.RepositoryPattern,
+            details: DescribePolicy(entity));
+
+        await context.SaveChangesAsync();
+
+        return Result<RetentionPolicyDto>.Success(MapToDto(entity));
     }
 
     public async Task<Result> Update(int id, SaveRetentionPolicyDto dto)
     {
-        try
+        var entity = await context.RetentionPolicies.FindAsync(id);
+        if (entity is null)
         {
-            var entity = await context.RetentionPolicies.FindAsync(id);
-            if (entity is null)
-            {
-                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
-            }
-
-            var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
-            if (validationError is not null)
-            {
-                return Result.Failure(RepositoryStatus.BadRequest, validationError);
-            }
-
-            if (await context.RetentionPolicies.AnyAsync(p => p.Id != id && p.Name == normalizedName))
-            {
-                return Result.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionPolicyExists);
-            }
-
-            var changeDetails = AuditService.Diff(
-                ("name", entity.Name, normalizedName),
-                ("pattern", entity.RepositoryPattern, normalizedPattern),
-                ("keepLast", entity.KeepLastCount, dto.KeepLastCount),
-                ("maxAgeDays", entity.MaxAgeDays, dto.MaxAgeDays),
-                ("protected", entity.ProtectedTagPatterns, normalizedProtected),
-                ("intervalHours", entity.RunIntervalHours, dto.RunIntervalHours),
-                ("enabled", entity.IsEnabled, dto.IsEnabled));
-
-            // Enabling, rescheduling or making a policy scheduled restarts its clock: the first automatic run is
-            // one interval from now, never immediately.
-            var scheduleChanged = entity.IsEnabled != dto.IsEnabled
-                                  || entity.RunIntervalHours != dto.RunIntervalHours
-                                  || entity.NextRunAt is null;
-
-            entity.Name = normalizedName;
-            entity.RepositoryPattern = normalizedPattern;
-            entity.KeepLastCount = dto.KeepLastCount;
-            entity.MaxAgeDays = dto.MaxAgeDays;
-            entity.ProtectedTagPatterns = normalizedProtected;
-            entity.IsEnabled = dto.IsEnabled;
-            entity.RunIntervalHours = dto.RunIntervalHours;
-            entity.UpdatedAt = DateTime.UtcNow;
-            if (scheduleChanged)
-            {
-                entity.NextRunAt = ComputeNextRunAt(entity, entity.UpdatedAt);
-            }
-
-            if (changeDetails.Length > 0)
-            {
-                audit.Record(
-                    AuditLogEnums.Description.Retention_Policy_Updated,
-                    target: entity.Name,
-                    repository: entity.RepositoryPattern,
-                    details: changeDetails);
-            }
-
-            await context.SaveChangesAsync();
-
-            return Result.Success();
+            return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
         }
-        catch (Exception ex)
+
+        var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
+        if (validationError is not null)
         {
-            logger.LogError(ex, "An unexpected error occurred while updating retention policy {Id}.", id);
-            return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            return Result.Failure(RepositoryStatus.BadRequest, validationError);
         }
+
+        if (await context.RetentionPolicies.AnyAsync(p => p.Id != id && p.Name == normalizedName))
+        {
+            return Result.Failure(RepositoryStatus.Conflict, ResponseMessages.RetentionPolicyExists);
+        }
+
+        var changeDetails = AuditService.Diff(
+            ("name", entity.Name, normalizedName),
+            ("pattern", entity.RepositoryPattern, normalizedPattern),
+            ("keepLast", entity.KeepLastCount, dto.KeepLastCount),
+            ("maxAgeDays", entity.MaxAgeDays, dto.MaxAgeDays),
+            ("protected", entity.ProtectedTagPatterns, normalizedProtected),
+            ("intervalHours", entity.RunIntervalHours, dto.RunIntervalHours),
+            ("enabled", entity.IsEnabled, dto.IsEnabled));
+
+        // Enabling, rescheduling or making a policy scheduled restarts its clock: the first automatic run is
+        // one interval from now, never immediately.
+        var scheduleChanged = entity.IsEnabled != dto.IsEnabled
+                              || entity.RunIntervalHours != dto.RunIntervalHours
+                              || entity.NextRunAt is null;
+
+        entity.Name = normalizedName;
+        entity.RepositoryPattern = normalizedPattern;
+        entity.KeepLastCount = dto.KeepLastCount;
+        entity.MaxAgeDays = dto.MaxAgeDays;
+        entity.ProtectedTagPatterns = normalizedProtected;
+        entity.IsEnabled = dto.IsEnabled;
+        entity.RunIntervalHours = dto.RunIntervalHours;
+        entity.UpdatedAt = DateTime.UtcNow;
+        if (scheduleChanged)
+        {
+            entity.NextRunAt = ComputeNextRunAt(entity, entity.UpdatedAt);
+        }
+
+        if (changeDetails.Length > 0)
+        {
+            audit.Record(
+                AuditLogEnums.Description.Retention_Policy_Updated,
+                target: entity.Name,
+                repository: entity.RepositoryPattern,
+                details: changeDetails);
+        }
+
+        await context.SaveChangesAsync();
+
+        return Result.Success();
     }
 
     public async Task<Result> DeleteById(int id)
     {
-        try
+        var entity = await context.RetentionPolicies.FindAsync(id);
+        if (entity is null)
         {
-            var entity = await context.RetentionPolicies.FindAsync(id);
-            if (entity is null)
-            {
-                return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
-            }
-
-            context.RetentionPolicies.Remove(entity);
-
-            audit.Record(
-                AuditLogEnums.Description.Retention_Policy_Deleted,
-                target: entity.Name,
-                repository: entity.RepositoryPattern,
-                details: DescribePolicy(entity));
-
-            await context.SaveChangesAsync();
-
-            return Result.Success();
+            return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
         }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while deleting retention policy {Id}.", id);
-            return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
+
+        context.RetentionPolicies.Remove(entity);
+
+        audit.Record(
+            AuditLogEnums.Description.Retention_Policy_Deleted,
+            target: entity.Name,
+            repository: entity.RepositoryPattern,
+            details: DescribePolicy(entity));
+
+        await context.SaveChangesAsync();
+
+        return Result.Success();
     }
 
     private static readonly AuditActor ScheduledRunActor = new(null, AuditService.SystemActor);

@@ -155,6 +155,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddDbContext<DatabaseContext>(options => options.UseSqlite(connectionString));
 
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<UnexpectedErrorHandler>();
 
 var app = builder.Build();
 

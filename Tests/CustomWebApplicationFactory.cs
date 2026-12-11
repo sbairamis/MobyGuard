@@ -85,8 +85,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     public Task WaitForOutboundWebhooksAsync()
         => Services.GetRequiredService<OutboundWebhookQueue>().WaitUntilIdleAsync(TimeSpan.FromSeconds(30));
 
+    /// <summary>Fails database queries on demand; see <see cref="DatabaseFaultInterceptor"/>.</summary>
+    public DatabaseFaultInterceptor DatabaseFaults { get; } = new();
+
     public async Task ResetDatabaseAsync()
     {
+        DatabaseFaults.Clear();
+
         // Let the previous test's notifications finish, so they neither land in this test nor write to a reset database.
         await WaitForOutboundWebhooksAsync();
         RegistryHandler.Reset();
@@ -196,6 +201,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             services.AddDbContext<DatabaseContext>(options =>
             {
                 options.UseSqlite($"Data Source={_dbPath}");
+                options.AddInterceptors(DatabaseFaults);
             });
 
             services.AddHttpClient("DockerRegistry")

@@ -17,8 +17,7 @@ public class TokenRepository(
     RegistryTokenSigner tokenSigner,
     CredentialVerifier credentialVerifier,
     SessionService sessionService,
-    AuditService audit,
-    ILogger<TokenRepository> logger)
+    AuditService audit)
 {
     public async Task<Result<RegistryTokenResponseDto>> IssueToken(
         string? authorizationHeader,
@@ -26,71 +25,62 @@ public class TokenRepository(
         string[]? scopes,
         IPAddress? clientAddress)
     {
-        try
+        if (!string.IsNullOrWhiteSpace(service)
+            && !string.Equals(service.Trim(), tokenSigner.Service, StringComparison.Ordinal))
         {
-            if (!string.IsNullOrWhiteSpace(service)
-                && !string.Equals(service.Trim(), tokenSigner.Service, StringComparison.Ordinal))
-            {
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidTokenService);
-            }
-
-            if (!TryParseBasicAuth(authorizationHeader, out var username, out var password))
-            {
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            var verified = await credentialVerifier.VerifyAsync(username, password, clientAddress);
-            if (verified.Data is not { } user)
-            {
-                return Result<RegistryTokenResponseDto>.Failure(verified.Status, verified.ResponseMessage);
-            }
-
-            sessionService.ClearUserLoginRetries(user.Id, clientAddress);
-
-            var isAdmin = string.Equals(user.UserType?.Type, Roles.Admin, StringComparison.OrdinalIgnoreCase);
-
-            var userPermissions = isAdmin
-                ? []
-                : await RepositoryPermissionRepository.GetEffectivePermissionsForUserAsync(context, user.Id, user.Username);
-
-            var accessEntries = EvaluateScopes(scopes, isAdmin, userPermissions);
-
-            var (jwt, expiresInSeconds, issuedAtUtc) = tokenSigner.CreateToken(user.Username, service, accessEntries);
-
-            user.LastLogin = issuedAtUtc;
-
-            var loggedRepo = accessEntries.Count > 0
-                ? string.Join(";", accessEntries.Select(a => $"{a.Type}:{a.Name}"))
-                : "login";
-
-            var loggedActions = accessEntries.Count > 0
-                ? string.Join(";", accessEntries.Select(a => string.Join(",", a.Actions)))
-                : "auth";
-
-            audit.Record(
-                AuditLogEnums.Description.Token_Issued,
-                repository: loggedRepo,
-                actions: loggedActions,
-                details: string.IsNullOrWhiteSpace(service) ? null : AuditService.Describe(("service", service)),
-                actor: new AuditActor(user.Id, user.Username),
-                clientAddress: clientAddress);
-
-            await context.SaveChangesAsync();
-
-            return Result<RegistryTokenResponseDto>.Success(new RegistryTokenResponseDto
-            {
-                Token = jwt,
-                AccessToken = jwt,
-                ExpiresIn = expiresInSeconds,
-                IssuedAt = issuedAtUtc
-            });
+            return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidTokenService);
         }
-        catch (Exception ex)
+
+        if (!TryParseBasicAuth(authorizationHeader, out var username, out var password))
         {
-            logger.LogError(ex, "An unexpected error occurred while issuing a Docker registry token.");
-
-            return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
+            return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
+
+        var verified = await credentialVerifier.VerifyAsync(username, password, clientAddress);
+        if (verified.Data is not { } user)
+        {
+            return Result<RegistryTokenResponseDto>.Failure(verified.Status, verified.ResponseMessage);
+        }
+
+        sessionService.ClearUserLoginRetries(user.Id, clientAddress);
+
+        var isAdmin = string.Equals(user.UserType?.Type, Roles.Admin, StringComparison.OrdinalIgnoreCase);
+
+        var userPermissions = isAdmin
+            ? []
+            : await RepositoryPermissionRepository.GetEffectivePermissionsForUserAsync(context, user.Id, user.Username);
+
+        var accessEntries = EvaluateScopes(scopes, isAdmin, userPermissions);
+
+        var (jwt, expiresInSeconds, issuedAtUtc) = tokenSigner.CreateToken(user.Username, service, accessEntries);
+
+        user.LastLogin = issuedAtUtc;
+
+        var loggedRepo = accessEntries.Count > 0
+            ? string.Join(";", accessEntries.Select(a => $"{a.Type}:{a.Name}"))
+            : "login";
+
+        var loggedActions = accessEntries.Count > 0
+            ? string.Join(";", accessEntries.Select(a => string.Join(",", a.Actions)))
+            : "auth";
+
+        audit.Record(
+            AuditLogEnums.Description.Token_Issued,
+            repository: loggedRepo,
+            actions: loggedActions,
+            details: string.IsNullOrWhiteSpace(service) ? null : AuditService.Describe(("service", service)),
+            actor: new AuditActor(user.Id, user.Username),
+            clientAddress: clientAddress);
+
+        await context.SaveChangesAsync();
+
+        return Result<RegistryTokenResponseDto>.Success(new RegistryTokenResponseDto
+        {
+            Token = jwt,
+            AccessToken = jwt,
+            ExpiresIn = expiresInSeconds,
+            IssuedAt = issuedAtUtc
+        });
     }
 
     private static List<RegistryAccessEntryDto> EvaluateScopes(
