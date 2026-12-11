@@ -23,6 +23,7 @@ public partial class UserRepository(
     IHttpContextAccessor httpContextAccessor,
     ILogger<UserRepository> logger,
     SessionService sessionService,
+    CredentialVerifier credentialVerifier,
     SetupTokenService setupTokenService,
     AuditService audit)
 {
@@ -200,42 +201,10 @@ public partial class UserRepository(
     {
         try
         {
-            var user = await context.Users
-                .Include(u => u.UserType)
-                .FirstOrDefaultAsync(u => u.Username == loginBodyDto.Username);
-
-            if (user is null)
+            var verified = await credentialVerifier.VerifyAsync(loginBodyDto.Username, loginBodyDto.Password, clientAddress);
+            if (verified.Data is not { } user)
             {
-                if (sessionService.IsLockedUnknownUser(loginBodyDto.Username, clientAddress))
-                {
-                    return Result<LoginResponseDto>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
-                }
-
-                PasswordHasher.VerifyDummy(loginBodyDto.Password);
-                sessionService.IncreaseUnknownUserLoginRetries(loginBodyDto.Username, clientAddress);
-
-                return Result<LoginResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            var isLockedUser = sessionService.IsLockedUser(user.Id, clientAddress);
-
-            if (isLockedUser)
-            {
-                return Result<LoginResponseDto>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
-            }
-
-            var correctPassword = PasswordHasher.Verify(loginBodyDto.Password, user.Salt, user.Password);
-
-            if (!correctPassword)
-            {
-                sessionService.IncreaseUserLoginRetries(user.Id, clientAddress);
-
-                return Result<LoginResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            if (!user.IsActive)
-            {
-                return Result<LoginResponseDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.UserIsInactive);
+                return Result<LoginResponseDto>.Failure(verified.Status, verified.ResponseMessage);
             }
 
             if (string.Equals(user.UserType?.Type, Roles.Service, StringComparison.OrdinalIgnoreCase))

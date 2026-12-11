@@ -15,6 +15,7 @@ namespace MobyGuard.Repos;
 public class TokenRepository(
     DatabaseContext context,
     RegistryTokenSigner tokenSigner,
+    CredentialVerifier credentialVerifier,
     SessionService sessionService,
     AuditService audit,
     ILogger<TokenRepository> logger)
@@ -38,38 +39,10 @@ public class TokenRepository(
                 return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
             }
 
-            var user = await context.Users
-                .Include(u => u.UserType)
-                .FirstOrDefaultAsync(u => u.Username == username);
-
-            if (user is null)
+            var verified = await credentialVerifier.VerifyAsync(username, password, clientAddress);
+            if (verified.Data is not { } user)
             {
-                if (sessionService.IsLockedUnknownUser(username, clientAddress))
-                {
-                    return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
-                }
-
-                PasswordHasher.VerifyDummy(password);
-                sessionService.IncreaseUnknownUserLoginRetries(username, clientAddress);
-
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            if (sessionService.IsLockedUser(user.Id, clientAddress))
-            {
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
-            }
-
-            if (!PasswordHasher.Verify(password, user.Salt, user.Password))
-            {
-                sessionService.IncreaseUserLoginRetries(user.Id, clientAddress);
-
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
-            }
-
-            if (!user.IsActive)
-            {
-                return Result<RegistryTokenResponseDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.UserIsInactive);
+                return Result<RegistryTokenResponseDto>.Failure(verified.Status, verified.ResponseMessage);
             }
 
             sessionService.ClearUserLoginRetries(user.Id, clientAddress);
