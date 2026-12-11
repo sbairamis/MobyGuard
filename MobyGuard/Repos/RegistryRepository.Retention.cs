@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using MobyGuard.Database.Dtos.TokenDtos;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Repos;
 
@@ -54,7 +55,7 @@ public partial class RegistryRepository
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            logger.LogWarning(ex, "Unable to list tags of {Repository} for retention", repoName);
+            logger.LogWarning(ex, "Unable to list tags of {Repository} for retention", LogSanitizer.Clean(repoName));
             scan.ListingProblem = "Could not list tags (registry unreachable)";
             return scan;
         }
@@ -141,7 +142,7 @@ public partial class RegistryRepository
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            logger.LogWarning(ex, "Unable to read {Repository}:{Tag} for retention", repoName, tag);
+            logger.LogWarning(ex, "Unable to read {Repository}:{Tag} for retention", LogSanitizer.Clean(repoName), LogSanitizer.Clean(tag));
             return (tag, null, "Could not read manifest (registry unreachable)");
         }
     }
@@ -215,7 +216,7 @@ public partial class RegistryRepository
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", repoName);
+            logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", LogSanitizer.Clean(repoName));
             return new ImageDate(null, "Could not read image config (registry unreachable), so its creation date is unknown");
         }
     }

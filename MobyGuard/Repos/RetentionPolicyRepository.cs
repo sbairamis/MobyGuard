@@ -9,6 +9,7 @@ using MobyGuard.Database.Dtos.RetentionPolicyDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Services;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Repos;
 
@@ -110,7 +111,7 @@ public class RetentionPolicyRepository(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while creating retention policy '{Name}'.", dto.Name);
+            logger.LogError(ex, "An unexpected error occurred while creating retention policy '{Name}'.", LogSanitizer.Clean(dto.Name));
             return Result<RetentionPolicyDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -736,7 +737,7 @@ public class RetentionPolicyRepository(
                     await context.SaveChangesAsync();
                     logger.LogWarning(
                         "Scheduled retention policy '{Policy}' failed ({Status}); retrying at {NextRunAt:u}.",
-                        policy.Name, res.Status, policy.NextRunAt);
+                        LogSanitizer.Clean(policy.Name), res.Status, policy.NextRunAt);
                 }
             }
         }

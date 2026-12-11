@@ -17,6 +17,7 @@ using MobyGuard.Database.Dtos.TokenDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Services;
+using MobyGuard.Helpers;
 
 namespace MobyGuard.Repos;
 
@@ -183,7 +184,10 @@ public partial class RegistryRepository(
 
                         if (!response.IsSuccessStatusCode)
                         {
-                            logger.LogWarning("Upstream Docker Registry returned {StatusCode} on {Url}", response.StatusCode, nextUrl);
+                            logger.LogWarning(
+                                "Upstream Docker Registry returned {StatusCode} on {Url}",
+                                response.StatusCode,
+                                LogSanitizer.Clean(nextUrl));
                             return Result<IReadOnlyList<string>>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
                         }
 
@@ -325,12 +329,12 @@ public partial class RegistryRepository(
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching tags for {Repository}", repository);
+            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching tags for {Repository}", LogSanitizer.Clean(repository));
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while listing tags for repository {Repository}", repository);
+            logger.LogError(ex, "An unexpected error occurred while listing tags for repository {Repository}", LogSanitizer.Clean(repository));
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -480,12 +484,20 @@ public partial class RegistryRepository(
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while fetching manifest {Repository}:{Reference}", repository, reference);
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while fetching manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while fetching manifest {Repository}:{Reference}", repository, reference);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while fetching manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -523,12 +535,20 @@ public partial class RegistryRepository(
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while deleting manifest {Repository}:{Reference}", repository, reference);
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while deleting manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while deleting manifest {Repository}:{Reference}", repository, reference);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while deleting manifest {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
             return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }
@@ -551,12 +571,20 @@ public partial class RegistryRepository(
         }
         catch (HttpRequestException ex)
         {
-            logger.LogWarning(ex, "Unable to reach upstream Docker Registry while deleting manifest {Repository}@{Digest}", repository, digest);
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while deleting manifest {Repository}@{Digest}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(digest));
             return Result.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An unexpected error occurred while deleting manifest {Repository}@{Digest}", repository, digest);
+            logger.LogError(
+                ex,
+                "An unexpected error occurred while deleting manifest {Repository}@{Digest}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(digest));
             return Result.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
         }
     }

@@ -69,7 +69,11 @@ public class OutboundWebhookDispatcher(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Unexpected error while dispatching outbound {EventKind} webhooks for {Repository}", eventKind, repositoryName);
+            logger.LogWarning(
+                ex,
+                "Unexpected error while dispatching outbound {EventKind} webhooks for {Repository}",
+                LogSanitizer.Clean(eventKind),
+                LogSanitizer.Clean(repositoryName));
             return 0;
         }
     }
@@ -86,7 +90,10 @@ public class OutboundWebhookDispatcher(
 
         if (!WebhookUrlValidator.IsValidPublicWebhookUrl(subscription.TargetUrl, out _))
         {
-            logger.LogWarning("Blocked outbound webhook delivery for subscription {Id} ({Provider}) due to disallowed target URL.", subscription.Id, subscription.Provider);
+            logger.LogWarning(
+                "Blocked outbound webhook delivery for subscription {Id} ({Provider}) due to disallowed target URL.",
+                subscription.Id,
+                LogSanitizer.Clean(subscription.Provider));
 
             subscription.LastTriggeredAt = nowUtc;
             subscription.LastStatusCode = 0;
@@ -136,7 +143,11 @@ public class OutboundWebhookDispatcher(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Outbound webhook delivery failed for subscription {Id} ({Provider})", subscription.Id, subscription.Provider);
+            logger.LogWarning(
+                ex,
+                "Outbound webhook delivery failed for subscription {Id} ({Provider})",
+                subscription.Id,
+                LogSanitizer.Clean(subscription.Provider));
 
             subscription.LastTriggeredAt = nowUtc;
             subscription.LastStatusCode = 0;
