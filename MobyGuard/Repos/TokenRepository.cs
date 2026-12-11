@@ -147,29 +147,17 @@ public class TokenRepository(
         {
             // Non-admin users only get catalog access if they have a global "*" pull permission.
             var hasGlobalPull = userPermissions.Any(p =>
-                p.CanPull && RepositoryPermissionRepository.SplitPatterns(p.RepositoryPattern).Contains("*"));
+                p.CanPull && RepositoryPatterns.SplitPatterns(p.RepositoryPattern).Contains("*"));
             return hasGlobalPull ? requestedActions.Distinct(StringComparer.OrdinalIgnoreCase).ToList() : [];
         }
 
         if (!string.Equals(resourceType, "repository", StringComparison.OrdinalIgnoreCase)
-            || !RepositoryPermissionRepository.IsValidRepositoryName(resourceName))
+            || !RepositoryPatterns.IsValidRepositoryName(resourceName))
         {
             return [];
         }
 
-        bool allowPull = false;
-        bool allowPush = false;
-        bool allowDelete = false;
-
-        foreach (var permission in userPermissions)
-        {
-            if (RepositoryPermissionRepository.PatternMatchesRepository(permission.RepositoryPattern, resourceName))
-            {
-                allowPull |= permission.CanPull;
-                allowPush |= permission.CanPush;
-                allowDelete |= permission.CanDelete;
-            }
-        }
+        var (allowPull, allowPush, allowDelete) = RepositoryAccess.For(resourceName, userPermissions);
 
         var granted = new List<string>(requestedActions.Length);
 

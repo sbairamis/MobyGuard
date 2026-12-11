@@ -264,7 +264,7 @@ public partial class RegistryRepository(
         try
         {
             var repoName = repository.Trim().Trim('/');
-            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            if (!RepositoryPatterns.IsValidRepositoryName(repoName))
             {
                 return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
             }
@@ -350,7 +350,7 @@ public partial class RegistryRepository(
             var repoName = repository.Trim().Trim('/');
             var refTrimmed = reference.Trim();
 
-            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            if (!RepositoryPatterns.IsValidRepositoryName(repoName))
             {
                 return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
             }
@@ -509,7 +509,7 @@ public partial class RegistryRepository(
             var repoName = repository.Trim().Trim('/');
             var refTrimmed = reference.Trim();
 
-            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName))
+            if (!RepositoryPatterns.IsValidRepositoryName(repoName))
             {
                 return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
             }
@@ -562,7 +562,7 @@ public partial class RegistryRepository(
         try
         {
             var repoName = repository.Trim().Trim('/');
-            if (!RepositoryPermissionRepository.IsValidRepositoryName(repoName) || !IsValidDigest(digest))
+            if (!RepositoryPatterns.IsValidRepositoryName(repoName) || !IsValidDigest(digest))
             {
                 return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
             }
@@ -1246,32 +1246,11 @@ public partial class RegistryRepository(
         return (user, permissions, isAdmin);
     }
 
-    private static (bool CanPull, bool CanPush, bool CanDelete) EvaluateUserRepoPermissions(
+    private static RepositoryAccess EvaluateUserRepoPermissions(
         string repositoryName,
         bool isAdmin,
         List<RepositoryPermission> permissions)
-    {
-        if (isAdmin)
-        {
-            return (true, true, true);
-        }
-
-        bool canPull = false;
-        bool canPush = false;
-        bool canDelete = false;
-
-        foreach (var p in permissions)
-        {
-            if (RepositoryPermissionRepository.PatternMatchesRepository(p.RepositoryPattern, repositoryName))
-            {
-                canPull |= p.CanPull;
-                canPush |= p.CanPush;
-                canDelete |= p.CanDelete;
-            }
-        }
-
-        return (canPull, canPush, canDelete);
-    }
+        => isAdmin ? RepositoryAccess.Full : RepositoryAccess.For(repositoryName, permissions);
 
     internal static string? ExtractNextLink(HttpResponseHeaders headers)
     {

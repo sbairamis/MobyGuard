@@ -319,7 +319,7 @@ public class OutboundWebhookDispatcher(
             return true;
         }
 
-        return RepositoryPermissionRepository.PatternMatchesRepository(subscriptionPattern, repositoryOrPattern);
+        return RepositoryPatterns.PatternMatchesRepository(subscriptionPattern, repositoryOrPattern);
     }
 
     private static (string Title, string Summary, string EventLabel) FormatEventMessage(

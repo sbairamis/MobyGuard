@@ -355,7 +355,7 @@ public class RetentionPolicyRepository(
             }
 
             var matchingRepos = catalog.Data
-                .Where(name => RepositoryPermissionRepository.PatternMatchesRepository(policy.RepositoryPattern, name))
+                .Where(name => RepositoryPatterns.PatternMatchesRepository(policy.RepositoryPattern, name))
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -644,7 +644,7 @@ public class RetentionPolicyRepository(
             return ResponseMessages.InvalidRetentionPolicyRule;
         }
 
-        if (!RepositoryPermissionRepository.IsValidPattern(normalizedPattern))
+        if (!RepositoryPatterns.IsValidPattern(normalizedPattern))
         {
             return ResponseMessages.InvalidRepositoryPattern;
         }

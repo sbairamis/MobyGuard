@@ -301,7 +301,7 @@ public class WebhookSubscriptionRepository(
             }
         }
 
-        if (!RepositoryPermissionRepository.IsValidPattern(normalizedPattern))
+        if (!RepositoryPatterns.IsValidPattern(normalizedPattern))
         {
             return ResponseMessages.InvalidRepositoryPattern;
         }
