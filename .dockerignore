@@ -38,8 +38,7 @@ yarn-error.log*
 # Runtime data volumes
 **/data/
 
-# Documentation and assets
-docs/screenshots/
+# Documentation
 *.md
 
 # Temporary and swap files

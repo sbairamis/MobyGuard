@@ -15,10 +15,6 @@
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License" />
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/v1.0.8/repositories.png" width="900" alt="MobyGuard dashboard" />
-</p>
-
 ## Overview
 
 MobyGuard runs alongside the official Docker registry (`registry:2` or `registry:3`) and adds what the registry
@@ -40,8 +36,6 @@ platform such as Harbor.
 - **Accounts.** Administrator, user and service accounts for CI pipelines, each with an optional description.
 - **Audit log.** Sign-ins, token requests, pushes, pulls, deletes and administrative changes, with client IP addresses.
 - **Security.** PBKDF2 password hashing, a breached-password list, sign-in lockouts and HttpOnly session cookies.
-
-Screenshots of each page are in [docs/screenshots](docs/screenshots/v1.0.8).
 
 ## How it works
 
@@ -189,24 +183,8 @@ from other addresses, so a client that reaches MobyGuard directly cannot choose 
 proxy connects from a public address, audit entries and sign-in lockouts record the proxy's address instead of the
 client's, session cookies are not marked `Secure`, and MobyGuard logs a warning.
 
-Both examples below serve the registry and MobyGuard on one domain: requests under `/v2/` go to the registry and
-everything else goes to MobyGuard.
-
-**Caddy** (obtains and renews TLS certificates automatically):
-
-```caddyfile
-registry.example.com {
-    handle /v2* {
-        reverse_proxy registry:5000
-    }
-
-    handle {
-        reverse_proxy mobyguard:8080
-    }
-}
-```
-
-**Nginx**:
+The following Nginx configuration serves the registry and MobyGuard on one domain: requests under `/v2/` go to the
+registry and everything else goes to MobyGuard.
 
 ```nginx
 server {
