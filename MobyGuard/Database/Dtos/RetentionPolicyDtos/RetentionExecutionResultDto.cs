@@ -29,3 +29,24 @@ public class RetentionTagActionDto
     public string Action { get; set; } = string.Empty;
     public string Reason { get; set; } = string.Empty;
 }
+
+/// <summary>A retention run started from the dashboard. <see cref="Result"/> is set once it has completed.</summary>
+public class RetentionRunDto
+{
+    public string RunId { get; set; } = string.Empty;
+    public int PolicyId { get; set; }
+    public string PolicyName { get; set; } = string.Empty;
+    public bool DryRun { get; set; }
+
+    /// <summary>Running, Completed or Failed.</summary>
+    public string Status { get; set; } = string.Empty;
+    public string StartedBy { get; set; } = string.Empty;
+    public DateTime StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int RepositoriesTotal { get; set; }
+    public int RepositoriesProcessed { get; set; }
+
+    /// <summary>Error code when <see cref="Status"/> is Failed, such as _registryUpstreamError.</summary>
+    public string? Error { get; set; }
+    public RetentionExecutionResultDto? Result { get; set; }
+}

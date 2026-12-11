@@ -190,13 +190,7 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.NotNull(policy);
 
         // 1. Dry-run preview: should NOT delete anything in upstream registry
-        var dryRunRes = await adminClient.PostAsync(
-            $"/api/v1/RetentionPolicy/{policy.Id}/run?dryRun=true",
-            null,
-            TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, dryRunRes.StatusCode);
-        var dryReport = await dryRunRes.Content.ReadFromJsonAsync<RetentionExecutionResultDto>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.NotNull(dryReport);
+        var dryReport = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
         Assert.True(dryReport.DryRun);
         Assert.Equal(1, dryReport.MatchedRepositoriesCount);
         Assert.Equal(5, dryReport.EvaluatedTagsCount);
@@ -213,13 +207,7 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(5, tagsAfterDryRun.Tags.Count);
 
         // 2. Live execution: deletes build-2 and build-1, keeps v1.0.0, build-3, and build-shared (since its digest is shared with v1.0.0)
-        var liveRunRes = await adminClient.PostAsync(
-            $"/api/v1/RetentionPolicy/{policy.Id}/run?dryRun=false",
-            null,
-            TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, liveRunRes.StatusCode);
-        var liveReport = await liveRunRes.Content.ReadFromJsonAsync<RetentionExecutionResultDto>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.NotNull(liveReport);
+        var liveReport = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
         Assert.False(liveReport.DryRun);
         Assert.Equal(2, liveReport.DeletedTagsCount);
         Assert.Equal(2, liveReport.DeletedDigestsCount);
@@ -539,6 +527,66 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
+    public async Task RunNow_AnswersBeforeTheRunFinishes_AndReportsProgressAndTheResultAfterwards()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", "sha256:ee11111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(30));
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:ee22222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(1));
+        var policy = await CreatePolicyAsync(adminClient, "Background", keepLastCount: 1, protectedTagPatterns: "v*");
+
+        var missing = await adminClient.PostAsync("/api/v1/RetentionPolicy/999999/run?dryRun=false", null, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        var unknownRun = await adminClient.GetAsync("/api/v1/RetentionPolicy/runs/does-not-exist", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, unknownRun.StatusCode);
+
+        // A slow registry: the request must come back at once, with the run still going.
+        _factory.RegistryHandler.ResponseDelay = TimeSpan.FromSeconds(1);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var started = await StartRunAsync(adminClient, policy.Id, dryRun: false);
+        stopwatch.Stop();
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(1), $"Run Now took {stopwatch.Elapsed} to answer.");
+        Assert.Equal(("Running", "Background", false, "Admin"), (started.Status, started.PolicyName, started.DryRun, started.StartedBy));
+        Assert.Null(started.Result);
+
+        // While it runs, a second live run is refused and the run is listed.
+        var second = await adminClient.PostAsync($"/api/v1/RetentionPolicy/{policy.Id}/run?dryRun=false", null, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        var runs = await adminClient.GetFromJsonAsync<List<RetentionRunDto>>("/api/v1/RetentionPolicy/runs", TestContext.Current.CancellationToken);
+        Assert.Contains(runs!, r => r.RunId == started.RunId && r.Status == "Running");
+
+        var finished = await WaitForRunAsync(adminClient, started.RunId);
+        _factory.RegistryHandler.ResponseDelay = TimeSpan.Zero;
+        Assert.Equal("Completed", finished.Status);
+        Assert.NotNull(finished.FinishedAt);
+        Assert.Equal((1, 1), (finished.RepositoriesProcessed, finished.RepositoriesTotal));
+        Assert.Equal(1, finished.Result!.DeletedTagsCount);
+        Assert.DoesNotContain("build-old", await GetTagsAsync(adminClient));
+
+        // The run is still attributed to the admin who started it, not to "system".
+        var auditLogs = await adminClient.GetFromJsonAsync<PagedResponse<List<AuditLog>>>(
+            "/api/v1/AuditLog?PageNumber=1&PageSize=50",
+            TestContext.Current.CancellationToken);
+        Assert.Contains(auditLogs!.Data, l => l.Description == nameof(AuditLogEnums.Description.Retention_Policy_Executed) && l.Username == "Admin");
+        Assert.Contains(auditLogs.Data, l => l.Description == nameof(AuditLogEnums.Description.Manifest_Deleted) && l.Username == "Admin");
+    }
+
+    [Fact]
+    public async Task RunNow_WhenTheRegistryIsUnreachable_EndsAsFailedWithTheReason()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var policy = await CreatePolicyAsync(adminClient, "Unreachable", keepLastCount: 1);
+
+        _factory.RegistryHandler.FailRequests(path => path == "/v2/_catalog");
+        var run = await WaitForRunAsync(adminClient, (await StartRunAsync(adminClient, policy.Id, dryRun: false)).RunId);
+        _factory.RegistryHandler.ClearFaults();
+
+        Assert.Equal(("Failed", ResponseMessages.RegistryUpstreamError), (run.Status, run.Error));
+        Assert.Null(run.Result);
+        using var probe = _factory.Services.GetRequiredService<RetentionRunGate>().TryEnter();
+        Assert.NotNull(probe); // a failed run releases the gate too
+    }
+
+    [Fact]
     public async Task Scheduling_EnablingAPolicyStartsItsClock_AndAFailedRunBacksOff()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
@@ -645,14 +693,43 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
 
     private static async Task<RetentionExecutionResultDto> RunPolicyAsync(HttpClient client, int policyId, bool dryRun)
     {
+        var run = await StartRunAsync(client, policyId, dryRun);
+        run = await WaitForRunAsync(client, run.RunId);
+        Assert.True(run.Status == "Completed", $"Run ended as {run.Status}: {run.Error}");
+        Assert.NotNull(run.Result);
+        return run.Result;
+    }
+
+    private static async Task<RetentionRunDto> StartRunAsync(HttpClient client, int policyId, bool dryRun)
+    {
         var res = await client.PostAsync(
             $"/api/v1/RetentionPolicy/{policyId}/run?dryRun={(dryRun ? "true" : "false")}",
             null,
             TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        var report = await res.Content.ReadFromJsonAsync<RetentionExecutionResultDto>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.NotNull(report);
-        return report;
+        Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
+        var run = await res.Content.ReadFromJsonAsync<RetentionRunDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(run);
+        Assert.EndsWith($"/runs/{run.RunId}", res.Headers.Location?.ToString());
+        return run;
+    }
+
+    private static async Task<RetentionRunDto> WaitForRunAsync(HttpClient client, string runId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var run = await client.GetFromJsonAsync<RetentionRunDto>(
+                $"/api/v1/RetentionPolicy/runs/{runId}",
+                TestContext.Current.CancellationToken);
+            Assert.NotNull(run);
+            if (run.Status != "Running")
+            {
+                return run;
+            }
+
+            Assert.True(DateTime.UtcNow < deadline, "Retention run did not finish within 30 seconds.");
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
     }
 
     private static async Task<List<string>> GetTagsAsync(HttpClient client, string repository = "team-a/demo-app")

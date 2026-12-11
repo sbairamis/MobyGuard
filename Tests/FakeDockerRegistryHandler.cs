@@ -24,6 +24,9 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
     private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
 
+    /// <summary>How long every registry request takes to answer, to stand in for a slow registry.</summary>
+    public TimeSpan ResponseDelay { get; set; } = TimeSpan.Zero;
+
     public int CatalogRequestCount { get; private set; }
     public List<string> RequestLog { get; } = [];
     public int TagsRequestCount { get; private set; }
@@ -41,6 +44,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             CapturedTokenSubjects.Clear();
             RequestLog.Clear();
             _faults.Clear();
+            ResponseDelay = TimeSpan.Zero;
         }
     }
 
@@ -95,7 +99,17 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         }
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (ResponseDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(ResponseDelay, cancellationToken);
+        }
+
+        return await SendCoreAsync(request);
+    }
+
+    private Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request)
     {
         RecordTokenSubject(request.Headers.Authorization);
 
