@@ -7,6 +7,7 @@ const ERROR_MESSAGES = {
   _tooManyRequests: 'Too many failed login attempts. Please wait 30 minutes.',
   _userNotFound: 'User not found.',
   _userAlreadyExists: 'A user with that username already exists.',
+  _invalidUserDescription: 'The description can be at most 500 characters.',
   _invalidUsername: 'Username must be 2–64 characters, start with a letter or number, and contain only letters, numbers, dots (.), underscores (_), or hyphens (-).',
   _cannotDeleteYourself: 'You cannot delete your own account.',
   _cannotChangeOwnTypeOrStatus: 'You cannot demote or deactivate your own admin account.',

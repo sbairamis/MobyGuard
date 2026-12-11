@@ -12,6 +12,9 @@ public class User
     public DateTime LastLogin { get; set; }
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Optional note on who or what the account is for, such as "CI deployer for team-a".</summary>
+    public string Description { get; set; } = string.Empty;
+
     [JsonIgnore]
     public string Salt { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }

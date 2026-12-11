@@ -933,6 +933,76 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     }
 
     [Fact]
+    public async Task UserDescription_IsOptional_TrimmedLimitedAndKeptWhenAnUpdateLeavesItOut()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        const string password = "Descr1ption!Check";
+
+        // Optional: a user created without one has an empty description.
+        var plain = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto { Username = "no-description", Password = password, UserTypeId = (int)PrimaryKeys.UserTypes.User },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, plain.StatusCode);
+        Assert.Equal(string.Empty, (await plain.Content.ReadFromJsonAsync<UserDto>(cancellationToken: TestContext.Current.CancellationToken))!.Description);
+
+        var created = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto
+            {
+                Username = "ci-deployer",
+                Password = password,
+                UserTypeId = (int)PrimaryKeys.UserTypes.Service,
+                Description = "  Pushes team-a images from CI  "
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var user = await created.Content.ReadFromJsonAsync<UserDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("Pushes team-a images from CI", user!.Description);
+
+        var tooLong = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto { Username = "too-long", Password = password, UserTypeId = (int)PrimaryKeys.UserTypes.User, Description = new string('x', 501) },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Equal(ResponseMessages.InvalidUserDescription, (await tooLong.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken))!.Detail);
+
+        async Task<string> DescriptionOf(int id) =>
+            (await adminClient.GetFromJsonAsync<UserDto>($"/api/v1/User/{id}", TestContext.Current.CancellationToken))!.Description;
+
+        // An update that leaves the description out (an API client written before it existed) keeps it.
+        var keep = await adminClient.PutAsJsonAsync(
+            $"/api/v1/User/{user.Id}",
+            new UpdateUserDto { Username = "ci-deployer", UserTypeId = (int)PrimaryKeys.UserTypes.Service, IsActive = true },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, keep.StatusCode);
+        Assert.Equal("Pushes team-a images from CI", await DescriptionOf(user.Id));
+
+        var change = await adminClient.PutAsJsonAsync(
+            $"/api/v1/User/{user.Id}",
+            new UpdateUserDto { Username = "ci-deployer", UserTypeId = (int)PrimaryKeys.UserTypes.Service, IsActive = true, Description = "Pushes team-b images" },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
+        Assert.Equal("Pushes team-b images", await DescriptionOf(user.Id));
+
+        var users = await adminClient.GetFromJsonAsync<PagedResponse<List<UserDto>>>("/api/v1/User?PageNumber=1&PageSize=50", TestContext.Current.CancellationToken);
+        Assert.Contains(users!.Data, u => u.Username == "ci-deployer" && u.Description == "Pushes team-b images");
+
+        var clear = await adminClient.PutAsJsonAsync(
+            $"/api/v1/User/{user.Id}",
+            new UpdateUserDto { Username = "ci-deployer", UserTypeId = (int)PrimaryKeys.UserTypes.Service, IsActive = true, Description = "" },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, clear.StatusCode);
+        Assert.Equal(string.Empty, await DescriptionOf(user.Id));
+
+        // Changing only the description is still audited, with the before and after.
+        var auditLogs = await adminClient.GetFromJsonAsync<PagedResponse<List<AuditLog>>>("/api/v1/AuditLog?PageNumber=1&PageSize=50", TestContext.Current.CancellationToken);
+        Assert.Contains(auditLogs!.Data, l => l.Description == nameof(AuditLogEnums.Description.User_Updated)
+                                              && l.Target == "ci-deployer"
+                                              && l.Details == "description: Pushes team-a images from CI → Pushes team-b images");
+    }
+
+    [Fact]
     public async Task UserCreationAndRename_BlocksReservedInternalActorUsernames()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
