@@ -137,7 +137,7 @@ aside nav a.active svg { color: var(--accent-text); }
 .who span { font-size: 12px; color: var(--dim); }
 
 main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; position: relative; }
-.page { flex: 1; width: 100%; padding: 28px 32px 32px; max-width: 1480px; margin: 0 auto; }
+.page { flex: 1; width: 100%; padding: 28px 32px 32px; }
 .app-footer {
   margin-top: auto; padding: 10px 32px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
@@ -177,7 +177,7 @@ main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; po
 .form-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 
 /* Facts about one thing, as label / value pairs. */
-.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 24px; margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px 24px; margin: 0; }
 .facts div { min-width: 0; }
 .facts .wide { grid-column: 1 / -1; }
 .digest-row { display: flex; align-items: flex-start; gap: 6px; }
@@ -251,6 +251,7 @@ input:disabled, select:disabled { opacity: .6; }
 .field input, .field select, .field textarea { font-weight: 400; font-size: 14px; width: 100%; }
 .input-with-button { display: flex; gap: 6px; }
 .field .input-with-button input { flex: 1; width: auto; }
+.field-error { font-size: 12.5px; color: var(--err); font-weight: 500; line-height: 1.45; }
 .field-hint { font-size: 12.5px; color: var(--muted); font-weight: 400; line-height: 1.45; }
 .field-optional { font-weight: 400; color: var(--dim); }
 .user-description { font-size: 13px; margin-top: 2px; max-width: 46ch; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -266,7 +267,7 @@ td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align:
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: color-mix(in srgb, var(--hover) 50%, transparent); }
 tr.selected td { background: var(--accent-soft); }
-td.num, th.num { text-align: right; white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; width: 1%; }
 td.nowrap { white-space: nowrap; }
 .actions { display: inline-flex; gap: 4px; justify-content: flex-end; align-items: center; }
 .cell-title { font-weight: 650; }
@@ -392,6 +393,7 @@ td.nowrap { white-space: nowrap; }
   height: 20px; width: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 15px; line-height: 1;
 }
 .chip button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.chip.invalid { background: color-mix(in srgb, var(--err) 12%, transparent); border-color: var(--err); color: var(--err); text-decoration: wavy underline; text-underline-offset: 3px; }
 .repo-picker {
   max-height: 120px; overflow-y: auto; padding: 8px; border-radius: var(--r-sm);
   background: var(--bg2); border: 1px solid var(--border);
@@ -402,6 +404,12 @@ td.nowrap { white-space: nowrap; }
   background: var(--panel); border: 1px solid var(--border); color: var(--muted);
 }
 .repo-option.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.repo-option.covered,
+.repo-option.covered:hover:not(:disabled) {
+  background: transparent; border-style: dashed; color: var(--muted); cursor: default;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.chip.redundant { background: transparent; border-style: dashed; color: var(--muted); }
 
 /* Toasts */
 .toast-stack {
@@ -467,6 +475,7 @@ input[type='checkbox'], .field input[type='checkbox'] { width: 16px; height: 16p
 .tag-name { font-weight: 600; }
 code.code-sm { font-size: 12px; }
 .pattern-code { font-size: 13px; }
+.pattern-list { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .config-grid {
   display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13.5px; align-items: baseline;
 }
@@ -474,7 +483,7 @@ code.code-sm { font-size: 12px; }
 .schedule-cell { display: grid; gap: 2px; }
 .schedule-cell .cell-sub { white-space: nowrap; }
 .inline-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.profile-card { display: flex; flex-direction: column; gap: 16px; max-width: 680px; }
+.profile-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 16px; align-items: start; }
 .brand.compact { padding: 0; }
 .brand-logo.lg { width: 40px; height: 40px; border-radius: var(--r-md); }
 .brand-logo.sm { width: 26px; height: 26px; }

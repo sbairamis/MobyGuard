@@ -3,6 +3,8 @@ import { api, formatDate } from '../api'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
+import RepositoryPatternField, { PatternList } from '../components/RepositoryPatterns'
+import { parseRepositoryPatterns, repositoryPatternsProblem } from '../repositoryPatterns'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
 
@@ -35,7 +37,7 @@ export default function WebhooksPage({ notify }) {
   const [name, setName] = useState('')
   const [provider, setProvider] = useState('Slack')
   const [targetUrl, setTargetUrl] = useState('')
-  const [repositoryPattern, setRepositoryPattern] = useState('*')
+  const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [notifyOnPush, setNotifyOnPush] = useState(true)
   const [notifyOnDelete, setNotifyOnDelete] = useState(true)
   const [notifyOnRetention, setNotifyOnRetention] = useState(true)
@@ -44,13 +46,16 @@ export default function WebhooksPage({ notify }) {
   const [confirm, confirmDialog] = useConfirm()
 
   const [testingId, setTestingId] = useState(null)
+  const availableRepos = (useApiQuery(modalOpen ? '/api/v1/Registry/repositories' : null).data || [])
+    .map((r) => r.name)
+    .filter(Boolean)
 
   function openCreateModal() {
     setEditingSub(null)
     setName('')
     setProvider('Slack')
     setTargetUrl('')
-    setRepositoryPattern('*')
+    setRepositoryPatterns(['*'])
     setNotifyOnPush(true)
     setNotifyOnDelete(true)
     setNotifyOnRetention(true)
@@ -63,7 +68,7 @@ export default function WebhooksPage({ notify }) {
     setName(sub.name)
     setProvider(sub.provider)
     setTargetUrl('')
-    setRepositoryPattern(sub.repositoryPattern)
+    setRepositoryPatterns(parseRepositoryPatterns(sub.repositoryPattern))
     setNotifyOnPush(sub.notifyOnPush)
     setNotifyOnDelete(sub.notifyOnDelete)
     setNotifyOnRetention(sub.notifyOnRetention)
@@ -73,13 +78,18 @@ export default function WebhooksPage({ notify }) {
 
   async function handleSave(e) {
     e.preventDefault()
+    const problem = repositoryPatternsProblem(repositoryPatterns)
+    if (problem) {
+      notify(problem, 'err')
+      return
+    }
     setSaving(true)
     try {
       const payload = {
         name: name.trim(),
         provider,
         targetUrl: targetUrl.trim(),
-        repositoryPattern: repositoryPattern.trim().toLowerCase(),
+        repositoryPattern: repositoryPatterns.join(','),
         notifyOnPush,
         notifyOnDelete,
         notifyOnRetention,
@@ -211,7 +221,7 @@ export default function WebhooksPage({ notify }) {
                         <div className="cell-title">{sub.name}</div>
                         <div className="cell-sub">{providerName(sub.provider)}</div>
                       </td>
-                      <td><code className="pattern-code">{sub.repositoryPattern}</code></td>
+                      <td><PatternList patterns={parseRepositoryPatterns(sub.repositoryPattern)} /></td>
                       <td>{about.length ? about.join(', ').replace(/^./, (c) => c.toUpperCase()) : <span className="muted">Nothing</span>}</td>
                       <td>
                         <span className={`status ${sub.isEnabled ? 'ok' : 'off'}`}>
@@ -312,20 +322,11 @@ export default function WebhooksPage({ notify }) {
             </span>
           </label>
 
-          <label className="field">
-            Repositories
-            <input
-              type="text"
-              required
-              value={repositoryPattern}
-              onChange={(e) => setRepositoryPattern(e.target.value)}
-              spellCheck={false}
-              placeholder="*, team-a/*, or team-a/api"
-            />
-            <span className="field-hint">
-              <code>*</code> for every repository, <code>namespace/*</code> for a namespace, or one repository name.
-            </span>
-          </label>
+          <RepositoryPatternField
+            value={repositoryPatterns}
+            onChange={setRepositoryPatterns}
+            repositories={availableRepos}
+          />
 
           <div className="field">
             Post about

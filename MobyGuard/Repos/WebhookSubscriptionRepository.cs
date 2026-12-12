@@ -234,7 +234,7 @@ public class WebhookSubscriptionRepository(
     {
         normalizedName = dto.Name?.Trim() ?? string.Empty;
         normalizedUrl = dto.TargetUrl?.Trim() ?? string.Empty;
-        normalizedPattern = dto.RepositoryPattern?.Trim().ToLowerInvariant() ?? string.Empty;
+        normalizedPattern = string.Empty;
 
         var matchedProvider = SupportedProviders.FirstOrDefault(p =>
             string.Equals(p, dto.Provider?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -253,7 +253,8 @@ public class WebhookSubscriptionRepository(
             }
         }
 
-        if (!RepositoryPatterns.IsValidPattern(normalizedPattern))
+        // One pattern or several separated by commas, stored sorted and comma-joined like access policies.
+        if (!RepositoryPatterns.TryNormalizeRepositoryPatterns(dto.RepositoryPattern, null, out _, out normalizedPattern))
         {
             return ResponseMessages.InvalidRepositoryPattern;
         }
