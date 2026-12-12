@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import Icon from './Icon'
-import { describePattern, isValidRepositoryPattern, parseRepositoryPatterns } from '../repositoryPatterns'
+import { describePattern, includedBy, isValidRepositoryPattern, parseRepositoryPatterns } from '../repositoryPatterns'
 
 /** Read-only list of patterns for table cells. */
 export function PatternList({ patterns }) {
@@ -27,6 +27,10 @@ export default function RepositoryPatternField({ value, onChange, repositories =
   const hintId = useId()
   const errorId = useId()
   const invalid = value.filter((pattern) => !isValidRepositoryPattern(pattern))
+  const redundant = value
+    .filter(isValidRepositoryPattern)
+    .map((pattern) => [pattern, includedBy(value, pattern)])
+    .filter(([, by]) => by)
 
   function commit() {
     const items = parseRepositoryPatterns(text)
@@ -74,11 +78,12 @@ export default function RepositoryPatternField({ value, onChange, repositories =
         <div className="chip-list mt-4">
           {value.map((pattern) => {
             const valid = isValidRepositoryPattern(pattern)
+            const by = valid ? includedBy(value, pattern) : null
             return (
               <span
                 key={pattern}
-                className={`chip mono${valid ? '' : ' invalid'}`}
-                title={valid ? describePattern(pattern) : 'Not a repository name or pattern'}
+                className={`chip mono${valid ? '' : ' invalid'}${by ? ' redundant' : ''}`}
+                title={!valid ? 'Not a repository name or pattern' : by ? `Already included by ${by}` : describePattern(pattern)}
               >
                 {pattern}
                 <button type="button" aria-label={`Remove ${pattern}`} onClick={() => toggle(pattern)}>
@@ -90,6 +95,18 @@ export default function RepositoryPatternField({ value, onChange, repositories =
         </div>
       )}
 
+      {redundant.length > 0 && (
+        <span className="field-hint">
+          {redundant.map(([pattern, by], i) => (
+            <span key={pattern}>
+              {i > 0 && '; '}
+              <code>{pattern}</code> is already included by <code>{by}</code>
+            </span>
+          ))}
+          , so you can remove {redundant.length === 1 ? 'it' : 'them'}.
+        </span>
+      )}
+
       {invalid.length > 0 && (
         <span className="field-error" id={errorId}>
           {invalid.length === 1 ? `${invalid[0]} is not` : `${invalid.join(', ')} are not`} a repository name or
@@ -99,19 +116,31 @@ export default function RepositoryPatternField({ value, onChange, repositories =
 
       {repositories.length > 0 && (
         <div className="mt-4">
-          <div className="field-hint mb-4">Repositories in the registry: select to add or remove</div>
+          <div className="field-hint mb-4">
+            Repositories in the registry: select to add or remove
+            {repositories.some((r) => !value.includes(r.toLowerCase()) && includedBy(value, r.toLowerCase()))
+              ? '. Dashed ones are already included by a pattern above.'
+              : ''}
+          </div>
           <div className="repo-picker" role="group" aria-label="Repositories in the registry">
             {repositories.map((repository) => {
-              const selected = value.includes(repository.toLowerCase())
+              const name = repository.toLowerCase()
+              const selected = value.includes(name)
+              const by = selected ? null : includedBy(value, name)
               return (
                 <button
                   key={repository}
                   type="button"
-                  className={`repo-option${selected ? ' selected' : ''}`}
-                  onClick={() => toggle(repository)}
+                  className={`repo-option${selected ? ' selected' : ''}${by ? ' covered' : ''}`}
+                  onClick={() => {
+                    if (!by) toggle(repository)
+                  }}
                   aria-pressed={selected}
+                  aria-disabled={by ? 'true' : undefined}
+                  title={by ? `Included by ${by}` : undefined}
                 >
                   {repository}
+                  {by && <span className="visually-hidden">, included by {by}</span>}
                 </button>
               )
             })}

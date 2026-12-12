@@ -404,6 +404,12 @@ td.nowrap { white-space: nowrap; }
   background: var(--panel); border: 1px solid var(--border); color: var(--muted);
 }
 .repo-option.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.repo-option.covered,
+.repo-option.covered:hover:not(:disabled) {
+  background: transparent; border-style: dashed; color: var(--muted); cursor: default;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.chip.redundant { background: transparent; border-style: dashed; color: var(--muted); }
 
 /* Toasts */
 .toast-stack {

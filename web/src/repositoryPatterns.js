@@ -20,6 +20,19 @@ export function describePattern(pattern) {
   return undefined
 }
 
+/**
+ * Returns the pattern in `patterns` that already includes `repository` (a name or another pattern), or null.
+ * Mirrors the server: "*" includes everything and "ns/*" includes whatever starts with "ns/".
+ */
+export function includedBy(patterns, repository) {
+  for (const pattern of patterns) {
+    if (pattern === repository || !isValidRepositoryPattern(pattern)) continue
+    if (pattern === '*') return pattern
+    if (pattern.endsWith('/*') && repository.startsWith(pattern.slice(0, -1))) return pattern
+  }
+  return null
+}
+
 /** Checks a pattern list before saving; returns an error message, or null when it can be sent. */
 export function repositoryPatternsProblem(patterns) {
   if (patterns.length === 0) return 'Add at least one repository or pattern.'
