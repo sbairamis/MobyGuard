@@ -1,10 +1,12 @@
 using System.Data.Common;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -29,6 +31,12 @@ namespace Tests;
 public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string WebhookSecret = "test-registry-webhook-secret";
+
+    /// <summary>
+    /// Test-only request header that sets the connection's client address, so tests can act as different clients.
+    /// MobyGuard itself only uses the address of the connection.
+    /// </summary>
+    public const string TestClientAddressHeader = "X-Test-Client-Address";
 
     private readonly string _tempDirectory = Path.Combine(Path.GetTempPath(), "mobyguard-tests", Guid.NewGuid().ToString("N"));
     private string _dbPath = string.Empty;
@@ -77,8 +85,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     public Task WaitForOutboundWebhooksAsync()
         => Services.GetRequiredService<OutboundWebhookQueue>().WaitUntilIdleAsync(TimeSpan.FromSeconds(30));
 
+    /// <summary>Fails database queries on demand; see <see cref="DatabaseFaultInterceptor"/>.</summary>
+    public DatabaseFaultInterceptor DatabaseFaults { get; } = new();
+
     public async Task ResetDatabaseAsync()
     {
+        DatabaseFaults.Clear();
+
         // Let the previous test's notifications finish, so they neither land in this test nor write to a reset database.
         await WaitForOutboundWebhooksAsync();
         RegistryHandler.Reset();
@@ -177,16 +190,18 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_dbPath}");
         builder.UseSetting("RegistryTokenOptions:CertificatePath", _certPath);
         builder.UseSetting("RegistryTokenOptions:PrivateKeyPath", _keyPath);
-        builder.UseSetting("HostingOptions:TrustedProxies", "*");
 
         builder.ConfigureTestServices(services =>
         {
+            services.AddSingleton<IStartupFilter>(new TestClientAddressStartupFilter());
+
             services.RemoveAll(typeof(DbContextOptions<DatabaseContext>));
             services.RemoveAll(typeof(DatabaseContext));
 
             services.AddDbContext<DatabaseContext>(options =>
             {
                 options.UseSqlite($"Data Source={_dbPath}");
+                options.AddInterceptors(DatabaseFaults);
             });
 
             services.AddHttpClient("DockerRegistry")
@@ -195,6 +210,23 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             services.AddHttpClient("OutboundWebhook")
                 .ConfigurePrimaryHttpMessageHandler(() => OutboundWebhookHandler);
         });
+    }
+
+    private sealed class TestClientAddressStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                if (IPAddress.TryParse(context.Request.Headers[TestClientAddressHeader].ToString(), out var address))
+                {
+                    context.Connection.RemoteIpAddress = address;
+                }
+
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
     }
 
     public override async ValueTask DisposeAsync()

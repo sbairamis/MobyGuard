@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.Claims;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -14,7 +13,6 @@ using MobyGuard.Global;
 using MobyGuard.HealthChecks;
 using MobyGuard.Helpers;
 using MobyGuard.Middleware;
-using MobyGuard.Pagination;
 using MobyGuard.Repos;
 using MobyGuard.Seeders;
 using MobyGuard.Services;
@@ -25,47 +23,20 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
                        ?? throw new InvalidOperationException("Connection string 'DefaultConnection' could not be found.");
 
 builder.Services.AddValidatedOptions<RegistryTokenOptions>();
-builder.Services.AddValidatedOptions<HostingOptions>();
-
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
                              | ForwardedHeaders.XForwardedProto;
     options.ForwardLimit = 1;
 
-    var trustedProxiesRaw = builder.Configuration[$"{nameof(HostingOptions)}:{nameof(HostingOptions.TrustedProxies)}"];
-    if (string.IsNullOrWhiteSpace(trustedProxiesRaw))
+    // MobyGuard runs behind a reverse proxy that reaches it over loopback or a private network, such as a Docker
+    // network. Forwarded headers are accepted from those addresses only, so a client that reaches MobyGuard
+    // directly from a public address cannot choose the IP or scheme MobyGuard records for it.
+    options.KnownProxies.Clear();
+    options.KnownIPNetworks.Clear();
+    foreach (var network in ForwardedHeadersSetup.TrustedProxyNetworks)
     {
-        return;
-    }
-
-    var entries = trustedProxiesRaw.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    foreach (var entry in entries)
-    {
-        if (entry == "*")
-        {
-            options.KnownIPNetworks.Clear();
-            options.KnownProxies.Clear();
-            return;
-        }
-
-        if (entry.Contains('/'))
-        {
-            if (!System.Net.IPNetwork.TryParse(entry, out var network))
-            {
-                throw new InvalidOperationException($"Invalid CIDR entry '{entry}' in HostingOptions:TrustedProxies.");
-            }
-
-            options.KnownIPNetworks.Add(network);
-        }
-        else if (IPAddress.TryParse(entry, out var ip))
-        {
-            options.KnownProxies.Add(ip);
-        }
-        else
-        {
-            throw new InvalidOperationException($"Invalid IP address '{entry}' in HostingOptions:TrustedProxies.");
-        }
+        options.KnownIPNetworks.Add(network);
     }
 });
 
@@ -86,6 +57,7 @@ builder.Services.AddApiVersioning(options =>
 })
 .AddOpenApi();
 
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<RegistryTokenSigner>();
 
 builder.Services.AddHttpClient("DockerRegistry", client =>
@@ -116,6 +88,7 @@ builder.Services.AddSingleton<RetentionRunTracker>();
 builder.Services.AddSingleton<RetentionPolicySchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionPolicySchedulerService>());
 builder.Services.AddScoped<TokenRepository>();
+builder.Services.AddScoped<RegistryEventRepository>();
 builder.Services.AddScoped<UserRepository>();
 builder.Services.AddScoped<UserTypeRepository>();
 builder.Services.AddScoped<WebhookSubscriptionRepository>();
@@ -128,6 +101,8 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<SessionCacheService>();
 builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddScoped<CredentialVerifier>();
+builder.Services.AddSingleton<RegistryEventAuthenticator>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -182,6 +157,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddDbContext<DatabaseContext>(options => options.UseSqlite(connectionString));
 
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<UnexpectedErrorHandler>();
 
 var app = builder.Build();
 
@@ -251,6 +227,6 @@ app.MapControllers();
 
 app.MapFallbackToFile("index.html");
 
-var hostingOptions = app.Services.GetRequiredService<IOptions<HostingOptions>>().Value;
-
-app.Run($"{hostingOptions.Scheme}://{hostingOptions.Ip}:{hostingOptions.Port}");
+// Listens where ASP.NET Core does by default: port 8080 in the container (ASPNETCORE_HTTP_PORTS, set by the
+// .NET base image). ASPNETCORE_URLS or ASPNETCORE_HTTP_PORTS change it.
+app.Run();

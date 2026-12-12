@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     container_name: mobyguard
     ports:
-      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-5090}:5090"
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:
       - ${CERTS_DIR:-./certs}:/app/certs:ro
       - sqlite-data:/app/data
@@ -12,14 +12,20 @@ services:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
-      HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
-      interval: 10s
-      timeout: 5s
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
       retries: 5
-      start_period: 10s
+      start_period: 60s
     networks:
       - default
       - registry-net

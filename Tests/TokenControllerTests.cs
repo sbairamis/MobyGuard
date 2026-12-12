@@ -42,7 +42,7 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
 
         if (clientIp is not null)
         {
-            client.DefaultRequestHeaders.Add("X-Forwarded-For", clientIp);
+            client.DefaultRequestHeaders.Add(CustomWebApplicationFactory.TestClientAddressHeader, clientIp);
         }
 
         return client;
@@ -333,7 +333,7 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
                 RegistryUrl = "http://registry:5000"
             });
 
-            Assert.Throws<InvalidOperationException>(() => new RegistryTokenSigner(options));
+            Assert.Throws<InvalidOperationException>(() => new RegistryTokenSigner(options, TimeProvider.System));
         }
         finally
         {

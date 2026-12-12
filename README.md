@@ -15,10 +15,6 @@
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License" />
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/v1.0.8/repositories.png" width="900" alt="MobyGuard dashboard" />
-</p>
-
 ## Overview
 
 MobyGuard runs alongside the official Docker registry (`registry:2` or `registry:3`) and adds what the registry
@@ -40,8 +36,6 @@ platform such as Harbor.
 - **Accounts.** Administrator, user and service accounts for CI pipelines, each with an optional description.
 - **Audit log.** Sign-ins, token requests, pushes, pulls, deletes and administrative changes, with client IP addresses.
 - **Security.** PBKDF2 password hashing, a breached-password list, sign-in lockouts and HttpOnly session cookies.
-
-Screenshots of each page are in [docs/screenshots](docs/screenshots/v1.0.8).
 
 ## How it works
 
@@ -96,7 +90,7 @@ secret with `openssl rand -hex 32` and add this endpoint to the registry's `conf
 notifications:
   endpoints:
     - name: mobyguard
-      url: http://mobyguard:5090/api/v1/Registry/events
+      url: http://mobyguard:8080/api/v1/Registry/events
       headers:
         X-Registry-Webhook-Secret:
           - <REGISTRY_WEBHOOK_SECRET>
@@ -114,7 +108,7 @@ services:
     restart: unless-stopped
     container_name: mobyguard
     ports:
-      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-5090}:5090"
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:
       - ${CERTS_DIR:-./certs}:/app/certs:ro
       - sqlite-data:/app/data
@@ -122,14 +116,20 @@ services:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
-      HostingOptions__TrustedProxies: ${TRUSTED_PROXIES:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5090/api/v1/health"]
-      interval: 10s
-      timeout: 5s
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
       retries: 5
-      start_period: 10s
+      start_period: 60s
     networks:
       - default
       - registry-net
@@ -144,6 +144,12 @@ networks:
 
 Copy [`.env.example`](.env.example) to `.env` and adjust the values described under [Configuration](#configuration).
 The port is published on `127.0.0.1` by default so that clients reach MobyGuard through your reverse proxy.
+
+The container is hardened: its filesystem is read-only except the database volume and `/tmp`, it has no Linux
+capabilities, and it cannot gain privileges. The image runs as an unprivileged user.
+
+The health check allows for slow moments: MobyGuard gets 60 seconds to start, including database migrations, and is
+marked unhealthy only after five failed checks in a row, about two and a half minutes.
 
 ### 4. Start MobyGuard
 
@@ -160,7 +166,7 @@ On first start MobyGuard prints a one-time setup token to its log:
 docker compose logs mobyguard
 ```
 
-Open `http://localhost:5090` (or your HTTPS address), enter the token, and create the administrator account.
+Open `http://localhost:8080` (or your HTTPS address), enter the token, and create the administrator account.
 
 ## Configuration
 
@@ -168,14 +174,14 @@ Open `http://localhost:5090` (or your HTTPS address), enter the token, and creat
 | --- | --- | --- |
 | `API_VERSION` | `latest` | Image tag to run. |
 | `API_BIND_IP` | `127.0.0.1` | Host address the port is published on. |
-| `API_PORT` | `5090` | Host port. |
+| `API_PORT` | `8080` | Host port, published to MobyGuard's port 8080. |
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain and keep `mobyguard;localhost`, which the health check and registry events use. |
-| `TRUSTED_PROXIES` | empty | Addresses or subnets of your reverse proxy, separated by commas. See [Reverse proxy and TLS](#reverse-proxy-and-tls). |
 | `CERTS_DIR` | `./certs` | Directory containing the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_URL` | `http://registry:5000` | Address MobyGuard uses to reach the registry. |
 | `REGISTRY_WEBHOOK_SECRET` | empty | Shared secret for registry events. Events are refused while it is empty. |
 
+MobyGuard listens on port 8080, the ASP.NET Core default in containers. Set `ASPNETCORE_HTTP_PORTS` to change it.
 To run MobyGuard without Docker Compose, start from [`appsettings.example.json`](MobyGuard/appsettings.example.json).
 
 ## Reverse proxy and TLS
@@ -183,33 +189,15 @@ To run MobyGuard without Docker Compose, start from [`appsettings.example.json`]
 `docker login` sends credentials with HTTP Basic authentication, so in production serve MobyGuard and the registry
 over HTTPS through a reverse proxy.
 
-Set `TRUSTED_PROXIES` to the proxy's address or subnet. Without it, MobyGuard ignores `X-Forwarded-For` and
-`X-Forwarded-Proto`: audit entries and sign-in lockouts record the proxy's address instead of the client's, and
-session cookies are not marked `Secure`. Inside Docker the proxy does not connect from loopback, even when the port
-is bound to `127.0.0.1`. To find the subnet:
+MobyGuard takes the client's address and scheme from the proxy's `X-Forwarded-For` and `X-Forwarded-Proto` headers
+when the proxy connects from loopback or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
+`fc00::/7`), such as a Docker network shared with MobyGuard. Nothing needs to be configured. The headers are ignored
+from other addresses, so a client that reaches MobyGuard directly cannot choose the address recorded for it. If the
+proxy connects from a public address, audit entries and sign-in lockouts record the proxy's address instead of the
+client's, session cookies are not marked `Secure`, and MobyGuard logs a warning.
 
-```bash
-docker network inspect registry-net -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
-```
-
-Both examples below serve the registry and MobyGuard on one domain: requests under `/v2/` go to the registry and
-everything else goes to MobyGuard.
-
-**Caddy** (obtains and renews TLS certificates automatically):
-
-```caddyfile
-registry.example.com {
-    handle /v2* {
-        reverse_proxy registry:5000
-    }
-
-    handle {
-        reverse_proxy mobyguard:5090
-    }
-}
-```
-
-**Nginx**:
+The following Nginx configuration serves the registry and MobyGuard on one domain: requests under `/v2/` go to the
+registry and everything else goes to MobyGuard.
 
 ```nginx
 server {
@@ -233,7 +221,7 @@ server {
     }
 
     location / {
-        proxy_pass                          http://mobyguard:5090;
+        proxy_pass                          http://mobyguard:8080;
         proxy_set_header  Host              $http_host;
         proxy_set_header  X-Real-IP         $remote_addr;
         proxy_set_header  X-Forwarded-For   $proxy_add_x_forwarded_for;

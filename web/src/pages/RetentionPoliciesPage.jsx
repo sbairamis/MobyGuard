@@ -1,10 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Modal from '../components/Modal'
+import { useApiQuery } from '../hooks/useApiQuery'
+import { useConfirm } from '../hooks/useConfirm'
+
+const FILTER_FIELDS = [
+  { value: 'name', label: 'By Policy Name' },
+  { value: 'pattern', label: 'By Repository Pattern' },
+  {
+    value: 'status',
+    label: 'By Status',
+    optionsPlaceholder: 'Select status…',
+    options: [
+      { value: 'enabled', label: 'Enabled' },
+      { value: 'disabled', label: 'Disabled' }
+    ]
+  }
+]
 
 export default function RetentionPoliciesPage({ notify }) {
-  const [policies, setPolicies] = useState([])
-  const [loading, setLoading] = useState(true)
+  const policiesQuery = useApiQuery('/api/v1/RetentionPolicy', { onError: (err) => notify(err.message, 'err') })
+  const policies = (policiesQuery.data ?? policiesQuery.previousData) || []
+  const loading = policiesQuery.loading
 
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
@@ -20,43 +39,12 @@ export default function RetentionPoliciesPage({ notify }) {
   const [runIntervalHours, setRunIntervalHours] = useState('24')
   const [isEnabled, setIsEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirm, confirmDialog] = useConfirm()
 
   const [runningId, setRunningId] = useState(null)
   const [runProgress, setRunProgress] = useState(null)
   const [executionReport, setExecutionReport] = useState(null)
   const mounted = useRef(true)
-
-  async function loadPolicies() {
-    setLoading(true)
-    try {
-      const res = await api.get('/api/v1/RetentionPolicy')
-      setPolicies(res || [])
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    mounted.current = true
-    loadPolicies()
-    resumeRunningRun()
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-
-  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
-  async function resumeRunningRun() {
-    try {
-      const runs = await api.get('/api/v1/RetentionPolicy/runs')
-      const running = (runs || []).find((r) => r.status === 'Running')
-      if (running) await followRun(running)
-    } catch {
-      // The list of runs is a convenience; the policies table still loads without it.
-    }
-  }
 
   // The server answers "Run Now" at once and runs the policy in the background; poll until it has finished.
   async function waitForRun(run) {
@@ -87,7 +75,7 @@ export default function RetentionPoliciesPage({ notify }) {
             (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
           problems > 0 ? 'err' : 'ok'
         )
-        await loadPolicies()
+        policiesQuery.reload()
       }
     } catch (err) {
       if (mounted.current) notify(err.message, 'err')
@@ -100,16 +88,25 @@ export default function RetentionPoliciesPage({ notify }) {
   }
 
   useEffect(() => {
-    if (!modalOpen && !executionReport) return
-    function onKeyDown(e) {
-      if (e.key === 'Escape') {
-        if (executionReport) setExecutionReport(null)
-        else setModalOpen(false)
-      }
+    mounted.current = true
+    return () => {
+      mounted.current = false
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalOpen, executionReport])
+  }, [])
+
+  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
+  const resumeRun = useEffectEvent((run) => followRun(run))
+  useEffect(() => {
+    api.get('/api/v1/RetentionPolicy/runs').then(
+      (runs) => {
+        const running = (runs || []).find((r) => r.status === 'Running')
+        if (running && mounted.current) resumeRun(running)
+      },
+      () => {
+        // The list of runs is a convenience; the policies table still loads without it.
+      }
+    )
+  }, [])
 
   function openCreateModal() {
     setEditingPolicy(null)
@@ -157,7 +154,7 @@ export default function RetentionPoliciesPage({ notify }) {
         notify(`Retention policy "${payload.name}" created.`, 'ok')
       }
       setModalOpen(false)
-      await loadPolicies()
+      policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -166,21 +163,29 @@ export default function RetentionPoliciesPage({ notify }) {
   }
 
   async function handleDeletePolicy(policy) {
-    if (!window.confirm(`Delete retention policy "${policy.name}"?`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete retention policy ${policy.name}?`,
+      message: 'The policy and its schedule are removed. Images in the registry are not changed.',
+      confirmLabel: 'Delete policy'
+    })
+    if (!confirmed) return
     try {
       await api.del(`/api/v1/RetentionPolicy/${policy.id}`)
       notify(`Retention policy "${policy.name}" deleted.`, 'ok')
-      await loadPolicies()
+      policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
   }
 
   async function handleRunPolicy(policy, dryRun) {
-    if (!dryRun && !window.confirm(`Execute retention policy "${policy.name}" now? Matching expired manifests will be permanently deleted from the registry.`)) {
-      return
+    if (!dryRun) {
+      const confirmed = await confirm({
+        title: `Run ${policy.name} now?`,
+        message: 'Images that match its rules are deleted from the registry permanently. Use Dry-Run to see them first.',
+        confirmLabel: 'Run now'
+      })
+      if (!confirmed) return
     }
     setRunningId(policy.id)
     let run
@@ -215,60 +220,19 @@ export default function RetentionPoliciesPage({ notify }) {
         </button>
       </div>
 
-      <div className="card filter-bar">
-        <form
-          className="row"
-          onSubmit={(e) => e.preventDefault()}
-        >
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 195 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="name">By Policy Name</option>
-            <option value="pattern">By Repository Pattern</option>
-            <option value="status">By Status</option>
-          </select>
-
-          {searchBy === 'status' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select status…</option>
-              <option value="enabled">Enabled</option>
-              <option value="disabled">Disabled</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter search value…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={FILTER_FIELDS}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">
@@ -306,7 +270,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     <td><b>{p.name}</b></td>
                     <td><code>{p.repositoryPattern}</code></td>
                     <td>
-                      <div className="row" style={{ gap: 6 }}>
+                      <div className="row gap-6">
                         {p.keepLastCount != null && (
                           <span className="badge info">Keep last {p.keepLastCount} {p.keepLastCount === 1 ? 'image' : 'images'}</span>
                         )}
@@ -324,7 +288,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     </td>
                     <td>
                       {p.runIntervalHours ? (
-                        <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                        <div className="schedule-cell">
                         <span className="badge purple">
                           {p.runIntervalHours === 1
                             ? 'Hourly'
@@ -336,7 +300,7 @@ export default function RetentionPoliciesPage({ notify }) {
                                   ? 'Monthly'
                                   : `Every ${p.runIntervalHours}h`}
                         </span>
-                        <span className="muted" style={{ fontSize: 12 }}>
+                        <span className="muted small">
                           {p.isEnabled && p.nextRunAt ? `Next: ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
                         </span>
                         </div>
@@ -398,242 +362,224 @@ export default function RetentionPoliciesPage({ notify }) {
       </div>
 
       {modalOpen && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleSavePolicy}>
-            <div className="modal-head">
-              <h2>{editingPolicy ? `Edit Policy: ${editingPolicy.name}` : 'Create Retention Policy'}</h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setModalOpen(false)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
+        <Modal
+          title={editingPolicy ? `Edit Policy: ${editingPolicy.name}` : 'Create Retention Policy'}
+          onClose={() => setModalOpen(false)}
+          onSubmit={handleSavePolicy}
+        >
+          <label className="field">
+            Policy Name
+            <input
+              type="text"
+              required
+              data-autofocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="CI Ephemeral Tag Cleanup"
+            />
+          </label>
 
-            <label className="field">
-              Policy Name
-              <input
-                type="text"
-                required
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="CI Ephemeral Tag Cleanup"
-              />
-            </label>
-
-            <label className="field">
-              Repository Pattern
-              <input
-                type="text"
-                required
-                value={repositoryPattern}
-                onChange={(e) => setRepositoryPattern(e.target.value)}
-                placeholder="*, ci/*, or team-a/backend"
-              />
-              <span className="field-hint">
-                Use <code>*</code> for all repositories, <code>namespace/*</code> for a namespace, or an exact repository name.
-              </span>
-            </label>
-
-            <div className="form-grid-2">
-              <label className="field">
-                Keep Last N Images (Optional)
-                <input
-                  type="number"
-                  min={1}
-                  value={keepLastCount}
-                  onChange={(e) => setKeepLastCount(e.target.value)}
-                  placeholder="e.g. 10"
-                />
-                <span className="field-hint">
-                  Always keep the newest N images per repository. An image counts once however many tags it has;
-                  protected images do not use up a slot.
-                </span>
-              </label>
-
-              <label className="field">
-                Max Age in Days (Optional)
-                <input
-                  type="number"
-                  min={1}
-                  value={maxAgeDays}
-                  onChange={(e) => setMaxAgeDays(e.target.value)}
-                  placeholder="e.g. 30"
-                />
-                <span className="field-hint">
-                  Delete non-protected images older than X days. With Keep Last set, the newest N are kept even when older.
-                </span>
-              </label>
-            </div>
+          <label className="field">
+            Repository Pattern
+            <input
+              type="text"
+              required
+              value={repositoryPattern}
+              onChange={(e) => setRepositoryPattern(e.target.value)}
+              placeholder="*, ci/*, or team-a/backend"
+            />
             <span className="field-hint">
-              Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
-              written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+              Use <code>*</code> for all repositories, <code>namespace/*</code> for a namespace, or an exact repository name.
             </span>
+          </label>
 
+          <div className="form-grid-2">
             <label className="field">
-              Protected Tag Patterns
+              Keep Last N Images (Optional)
               <input
-                type="text"
-                value={protectedTagPatterns}
-                onChange={(e) => setProtectedTagPatterns(e.target.value)}
-                placeholder="latest,prod*,v*"
+                type="number"
+                min={1}
+                value={keepLastCount}
+                onChange={(e) => setKeepLastCount(e.target.value)}
+                placeholder="e.g. 10"
               />
               <span className="field-hint">
-                Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
-                spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
+                Always keep the newest N images per repository. An image counts once however many tags it has;
+                protected images do not use up a slot.
               </span>
             </label>
 
             <label className="field">
-              Automatic Execution Schedule
-              <select
-                value={runIntervalHours}
-                onChange={(e) => setRunIntervalHours(e.target.value)}
-              >
-                <option value="">Manual Only (Run on-demand)</option>
-                <option value="1">Hourly</option>
-                <option value="24">Daily</option>
-                <option value="168">Weekly</option>
-                <option value="720">Monthly</option>
-              </select>
-            </label>
-
-            <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+              Max Age in Days (Optional)
               <input
-                type="checkbox"
-                checked={isEnabled}
-                onChange={(e) => setIsEnabled(e.target.checked)}
-                style={{ width: 16, height: 16 }}
+                type="number"
+                min={1}
+                value={maxAgeDays}
+                onChange={(e) => setMaxAgeDays(e.target.value)}
+                placeholder="e.g. 30"
               />
-              <span>Policy is Enabled</span>
+              <span className="field-hint">
+                Delete non-protected images older than X days. With Keep Last set, the newest N are kept even when older.
+              </span>
             </label>
+          </div>
+          <span className="field-hint">
+            Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
+            written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+          </span>
 
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {saving ? <span className="spin" /> : (editingPolicy ? 'Save Changes' : 'Create Policy')}
-              </button>
-            </div>
-          </form>
-        </div>
+          <label className="field">
+            Protected Tag Patterns
+            <input
+              type="text"
+              value={protectedTagPatterns}
+              onChange={(e) => setProtectedTagPatterns(e.target.value)}
+              placeholder="latest,prod*,v*"
+            />
+            <span className="field-hint">
+              Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
+              spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
+            </span>
+          </label>
+
+          <label className="field">
+            Automatic Execution Schedule
+            <select
+              value={runIntervalHours}
+              onChange={(e) => setRunIntervalHours(e.target.value)}
+            >
+              <option value="">Manual Only (Run on-demand)</option>
+              <option value="1">Hourly</option>
+              <option value="24">Daily</option>
+              <option value="168">Weekly</option>
+              <option value="720">Monthly</option>
+            </select>
+          </label>
+
+          <label className="row check-toggle">
+            <input
+              type="checkbox"
+              checked={isEnabled}
+              onChange={(e) => setIsEnabled(e.target.checked)}
+            />
+            <span>Policy is Enabled</span>
+          </label>
+
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={saving}>
+              {saving ? <span className="spin" /> : (editingPolicy ? 'Save Changes' : 'Create Policy')}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {executionReport && (
-        <div className="modal-backdrop" onClick={() => setExecutionReport(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            style={{ maxWidth: 780, width: '95%' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-head">
-              <h2>
-                {executionReport.dryRun ? 'Dry-Run Preview' : 'Execution Report'}: {executionReport.policyName}
-              </h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setExecutionReport(null)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span className="badge info">Matched Repos: {executionReport.matchedRepositoriesCount}</span>
-              <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
-              <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
-              <span className="badge err">
-                {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedDigestsCount} image(s) ({executionReport.deletedTagsCount} tag(s))
+        <Modal
+          title={`${executionReport.dryRun ? 'Dry-Run Preview' : 'Execution Report'}: ${executionReport.policyName}`}
+          onClose={() => setExecutionReport(null)}
+          size="xl"
+        >
+          <div className="row">
+            <span className="badge info">Matched Repos: {executionReport.matchedRepositoriesCount}</span>
+            <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
+            <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
+            <span className="badge err">
+              {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedDigestsCount} image(s) ({executionReport.deletedTagsCount} tag(s))
+            </span>
+            {executionReport.skippedSharedDigestTagsCount > 0 && (
+              <span className="badge accent">
+                Skipped (Shared Digest): {executionReport.skippedSharedDigestTagsCount}
               </span>
-              {executionReport.skippedSharedDigestTagsCount > 0 && (
-                <span className="badge accent">
-                  Skipped (Shared Digest): {executionReport.skippedSharedDigestTagsCount}
-                </span>
-              )}
-              {executionReport.skippedRepositoriesCount > 0 && (
-                <span className="badge warn">
-                  Skipped Repos (registry errors): {executionReport.skippedRepositoriesCount}
-                </span>
-              )}
-              {executionReport.failedDeletionsCount > 0 && (
-                <span className="badge warn">
-                  Failed Deletions: {executionReport.failedDeletionsCount}
-                </span>
-              )}
-            </div>
-
-            {executionReport.skippedRepositoriesCount > 0 && (
-              <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-                Some tags could not be read from the registry. Those repositories were left untouched, because deleting
-                without a complete picture could remove protected or recent tags that share an image. Run the policy
-                again once the registry is healthy.
-              </p>
             )}
-
-            <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Repository:Tag</th>
-                    <th>Digest</th>
-                    <th>Created</th>
-                    <th>Outcome</th>
-                    <th>Reason</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {executionReport.items?.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="empty">No tags evaluated.</td>
-                    </tr>
-                  ) : (
-                    executionReport.items.map((item, idx) => (
-                      <tr key={idx}>
-                        <td><code>{item.tag ? `${item.repository}:${item.tag}` : item.repository}</code></td>
-                        <td className="mono muted">{item.digest ? `${item.digest.slice(0, 19)}…` : '—'}</td>
-                        <td className="muted">{formatDate(item.createdAt)}</td>
-                        <td>
-                          <span className={`badge ${
-                            item.action === 'Deleted' || item.action === 'WouldDelete'
-                              ? 'err'
-                              : item.action === 'Error'
-                                ? 'warn'
-                                : item.action === 'SkippedSharedDigest'
-                                ? 'accent'
-                                : 'ok'
-                          }`}>
-                            {item.action}
-                          </span>
-                        </td>
-                        <td className="muted" style={{ fontSize: 12 }}>{item.reason}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setExecutionReport(null)}>
-                Close
-              </button>
-              {executionReport.dryRun && executionReport.deletedTagsCount > 0 && (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => {
-                    const target = policies.find((p) => p.id === executionReport.policyId)
-                    setExecutionReport(null)
-                    if (target) {
-                      handleRunPolicy(target, false)
-                    }
-                  }}
-                >
-                  Execute Policy Now
-                </button>
-              )}
-            </div>
+            {executionReport.skippedRepositoriesCount > 0 && (
+              <span className="badge warn">
+                Skipped Repos (registry errors): {executionReport.skippedRepositoriesCount}
+              </span>
+            )}
+            {executionReport.failedDeletionsCount > 0 && (
+              <span className="badge warn">
+                Failed Deletions: {executionReport.failedDeletionsCount}
+              </span>
+            )}
           </div>
-        </div>
+
+          {executionReport.skippedRepositoriesCount > 0 && (
+            <p className="muted note">
+              Some tags could not be read from the registry. Those repositories were left untouched, because deleting
+              without a complete picture could remove protected or recent tags that share an image. Run the policy
+              again once the registry is healthy.
+            </p>
+          )}
+
+          <div className="table-wrap bordered report-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Repository:Tag</th>
+                  <th>Digest</th>
+                  <th>Created</th>
+                  <th>Outcome</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {executionReport.items?.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="empty">No tags evaluated.</td>
+                  </tr>
+                ) : (
+                  executionReport.items.map((item, idx) => (
+                    <tr key={idx}>
+                      <td><code>{item.tag ? `${item.repository}:${item.tag}` : item.repository}</code></td>
+                      <td className="mono muted">{item.digest ? `${item.digest.slice(0, 19)}…` : '—'}</td>
+                      <td className="muted">{formatDate(item.createdAt)}</td>
+                      <td>
+                        <span className={`badge ${
+                          item.action === 'Deleted' || item.action === 'WouldDelete'
+                            ? 'err'
+                            : item.action === 'Error'
+                              ? 'warn'
+                              : item.action === 'SkippedSharedDigest'
+                              ? 'accent'
+                              : 'ok'
+                        }`}>
+                          {item.action}
+                        </span>
+                      </td>
+                      <td className="muted small">{item.reason}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setExecutionReport(null)}>
+              Close
+            </button>
+            {executionReport.dryRun && executionReport.deletedTagsCount > 0 && (
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const target = policies.find((p) => p.id === executionReport.policyId)
+                  setExecutionReport(null)
+                  if (target) {
+                    handleRunPolicy(target, false)
+                  }
+                }}
+              >
+                Execute Policy Now
+              </button>
+            )}
+          </div>
+        </Modal>
       )}
+      {confirmDialog}
     </div>
   )
 }

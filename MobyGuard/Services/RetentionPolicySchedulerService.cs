@@ -4,7 +4,8 @@ namespace MobyGuard.Services;
 
 public class RetentionPolicySchedulerService(
     IServiceScopeFactory scopeFactory,
-    ILogger<RetentionPolicySchedulerService> logger) : BackgroundService
+    ILogger<RetentionPolicySchedulerService> logger,
+    TimeProvider timeProvider) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AuditLogPurgeInterval = TimeSpan.FromHours(1);
@@ -13,7 +14,7 @@ public class RetentionPolicySchedulerService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(CheckInterval);
+        using var timer = new PeriodicTimer(CheckInterval, timeProvider);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -24,7 +25,7 @@ public class RetentionPolicySchedulerService(
                     break;
                 }
 
-                await RunMaintenanceTickAsync(DateTime.UtcNow, stoppingToken);
+                await RunMaintenanceTickAsync(timeProvider.GetUtcNow().UtcDateTime, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

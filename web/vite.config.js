@@ -12,7 +12,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: process.env.MOBYGUARD_API || 'http://localhost:5090',
+        target: process.env.MOBYGUARD_API || 'http://localhost:8080',
         changeOrigin: false
       }
     }

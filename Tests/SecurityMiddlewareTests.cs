@@ -36,9 +36,16 @@ public class SecurityMiddlewareTests : IClassFixture<CustomWebApplicationFactory
         Assert.Contains("frame-ancestors 'none'", csp);
         Assert.False(healthRes.Headers.Contains("Strict-Transport-Security"));
 
-        // Over HTTPS (via trusted X-Forwarded-Proto), HSTS must also be emitted.
-        using var httpsReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/health");
-        httpsReq.Headers.Add("X-Forwarded-Proto", "https");
+        // A forwarded scheme from a public address (not a proxy on a private network) is ignored: still http, no HSTS.
+        using var forwardedReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/health");
+        forwardedReq.Headers.Add(CustomWebApplicationFactory.TestClientAddressHeader, "203.0.113.50");
+        forwardedReq.Headers.Add("X-Forwarded-Proto", "https");
+        var forwardedRes = await client.SendAsync(forwardedReq, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, forwardedRes.StatusCode);
+        Assert.False(forwardedRes.Headers.Contains("Strict-Transport-Security"));
+
+        // Over HTTPS, HSTS must also be emitted.
+        using var httpsReq = new HttpRequestMessage(HttpMethod.Get, "https://localhost/api/v1/health");
         var httpsRes = await client.SendAsync(httpsReq, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, httpsRes.StatusCode);
         Assert.Contains("max-age=", httpsRes.Headers.GetValues("Strict-Transport-Security").Single());
@@ -120,8 +127,8 @@ public class SecurityMiddlewareTests : IClassFixture<CustomWebApplicationFactory
         Assert.Equal(HttpStatusCode.OK, eventsRes.StatusCode);
     }
 
-    // Behind a TLS-terminating reverse proxy that is not listed in TrustedProxies, MobyGuard sees plain http
-    // while the browser sends an https Origin. Same-origin browser requests must still be accepted.
+    // Behind a TLS-terminating reverse proxy MobyGuard sees plain http while the browser sends an https Origin.
+    // Same-origin browser requests must still be accepted.
     [Fact]
     public async Task CsrfProtection_AllowsSameOriginBrowserLogin_WhenProxySchemeIsNotForwarded()
     {

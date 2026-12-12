@@ -61,6 +61,6 @@ COPY --from=ui --chown=appuser:appuser /MobyGuard/wwwroot ./wwwroot
 
 USER appuser
 
-EXPOSE 5090
+EXPOSE 8080
 
 ENTRYPOINT ["dotnet", "MobyGuard.dll"]

@@ -6,14 +6,14 @@ using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Helpers;
-using MobyGuard.Repos;
 
 namespace MobyGuard.Services;
 
 public class OutboundWebhookDispatcher(
     DatabaseContext context,
     IHttpClientFactory httpClientFactory,
-    ILogger<OutboundWebhookDispatcher> logger)
+    ILogger<OutboundWebhookDispatcher> logger,
+    TimeProvider timeProvider)
 {
     public const string ProviderSlack = "Slack";
     public const string ProviderDiscord = "Discord";
@@ -86,7 +86,7 @@ public class OutboundWebhookDispatcher(
         string repositoryScope,
         string eventType)
     {
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
         if (!WebhookUrlValidator.IsValidPublicWebhookUrl(subscription.TargetUrl, out _))
         {
@@ -319,7 +319,7 @@ public class OutboundWebhookDispatcher(
             return true;
         }
 
-        return RepositoryPermissionRepository.PatternMatchesRepository(subscriptionPattern, repositoryOrPattern);
+        return RepositoryPatterns.PatternMatchesRepository(subscriptionPattern, repositoryOrPattern);
     }
 
     private static (string Title, string Summary, string EventLabel) FormatEventMessage(

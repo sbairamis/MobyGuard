@@ -116,14 +116,16 @@ export default function App() {
   async function handleLogout() {
     try {
       await api.post('/api/v1/User/logout')
-    } catch {}
+    } catch {
+      // Signed out locally either way; the session cookie expires on its own.
+    }
     saveSession(null)
     setUser(null)
   }
 
   if (!ready) {
     return (
-      <div style={{ height: '100%', display: 'grid', placeItems: 'center' }}>
+      <div className="app-loading">
         <span className="spin" />
       </div>
     )
@@ -237,8 +239,8 @@ export default function App() {
 
       <main>
         <div className="mobile-topbar">
-          <div className="brand" style={{ padding: 0 }}>
-            <div className="brand-logo" style={{ width: 28, height: 28 }}>
+          <div className="brand compact">
+            <div className="brand-logo sm">
               <img src="/logo.png" alt="MobyGuard" />
             </div>
             <b>MobyGuard</b>
