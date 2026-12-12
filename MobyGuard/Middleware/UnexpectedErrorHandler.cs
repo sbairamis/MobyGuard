@@ -18,7 +18,7 @@ public sealed class UnexpectedErrorHandler(
         logger.LogError(
             exception,
             "An unexpected error occurred while handling {Method} {Path}",
-            httpContext.Request.Method,
+            LogSanitizer.Clean(httpContext.Request.Method),
             LogSanitizer.Clean(httpContext.Request.Path.Value));
 
         httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
