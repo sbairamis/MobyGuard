@@ -1,19 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../api'
 
 export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [setupToken, setSetupToken] = useState('')
-  const [tokenVerified, setTokenVerified] = useState(false)
+  const [setupTokenVerified, setTokenVerified] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!setupRequired) {
-      setTokenVerified(false)
-    }
-  }, [setupRequired])
+  // A verified setup token only matters while setup is still required.
+  const tokenVerified = setupRequired && setupTokenVerified
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -50,12 +47,12 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={handleSubmit}>
-        <div className="brand" style={{ padding: 0, gap: 12 }}>
-          <div className="brand-logo" style={{ width: 40, height: 40, borderRadius: 10 }}>
+        <div className="brand compact auth-brand">
+          <div className="brand-logo lg">
             <img src="/logo.png" alt="MobyGuard" />
           </div>
           <div className="brand-text">
-            <b style={{ fontSize: 18 }}>MobyGuard</b>
+            <b>MobyGuard</b>
             {setupRequired && (
               <span>
                 {tokenVerified ? 'Create Initial Admin Account' : 'Verify One-Time Setup Token'}
@@ -65,13 +62,13 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
         </div>
 
         {setupRequired && !tokenVerified && (
-          <p className="sub" style={{ fontSize: 13, margin: 0 }}>
+          <p className="sub">
             Enter the one-time setup token printed to the MobyGuard container logs to unlock initial administrator setup.
           </p>
         )}
 
         {setupRequired && tokenVerified && (
-          <p className="sub" style={{ fontSize: 13, margin: 0 }}>
+          <p className="sub">
             Setup token verified. Create the primary Administrator account to get started.
           </p>
         )}
@@ -133,7 +130,7 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
           </>
         )}
 
-        <button type="submit" className="primary" disabled={loading} style={{ height: 38, marginTop: 4 }}>
+        <button type="submit" className="primary auth-submit" disabled={loading}>
           {loading ? (
             <span className="spin" />
           ) : setupRequired && !tokenVerified ? (

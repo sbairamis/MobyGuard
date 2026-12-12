@@ -1,19 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, formatDate } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Modal from '../components/Modal'
+import Pagination from '../components/Pagination'
+import { useApiQuery } from '../hooks/useApiQuery'
+import { useConfirm } from '../hooks/useConfirm'
+
+const PAGE_SIZE = 15
+const NO_FILTER = { page: 1, searchBy: '0', value: '' }
 
 export default function UsersPage({ user: currentUser, notify }) {
   const isAdmin = currentUser?.userType === 'Admin'
 
-  const [users, setUsers] = useState([])
-  const [userTypes, setUserTypes] = useState([])
-  const [totalRecords, setTotalRecords] = useState(0)
-  const [pageNumber, setPageNumber] = useState(1)
-  const [pageSize] = useState(15)
-
+  // The filter as edited in the bar, and the one the table shows (applied on Search).
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [query, setQuery] = useState(NO_FILTER)
 
   const [modalMode, setModalMode] = useState(null) // 'add' | 'edit' | 'password'
   const [selectedUser, setSelectedUser] = useState(null)
@@ -24,53 +27,47 @@ export default function UsersPage({ user: currentUser, notify }) {
   const [isActive, setIsActive] = useState(true)
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
+  const [confirm, confirmDialog] = useConfirm()
 
-  async function loadUserTypes() {
-    try {
-      const types = await api.get('/api/v1/UserType')
-      setUserTypes(types || [])
-    } catch {}
+  const userTypes = useApiQuery('/api/v1/UserType').data || []
+
+  const params = new URLSearchParams({
+    PageNumber: String(query.page),
+    PageSize: String(PAGE_SIZE)
+  })
+  const trimmed = query.value.trim()
+  if (query.searchBy === 'username' && trimmed) {
+    params.set('Username', trimmed)
+  } else if (query.searchBy === 'role' && trimmed) {
+    params.set('UserTypeId', trimmed)
+  } else if (query.searchBy === 'status' && trimmed) {
+    params.set('IsActive', trimmed)
   }
 
-  async function loadUsers(page = pageNumber, overrideSearchBy = searchBy, overrideValue = filterValue) {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({
-        PageNumber: String(page),
-        PageSize: String(pageSize)
-      })
-      const trimmed = overrideValue.trim()
-      if (overrideSearchBy === 'username' && trimmed) {
-        params.set('Username', trimmed)
-      } else if (overrideSearchBy === 'role' && trimmed) {
-        params.set('UserTypeId', trimmed)
-      } else if (overrideSearchBy === 'status' && trimmed) {
-        params.set('IsActive', trimmed)
-      }
+  const usersQuery = useApiQuery(`/api/v1/User?${params}`, { onError: (err) => notify(err.message, 'err') })
+  const page = usersQuery.data ?? usersQuery.previousData
+  const users = page?.data || []
+  const totalRecords = page?.totalRecords || 0
+  const loading = usersQuery.loading
 
-      const res = await api.get(`/api/v1/User?${params.toString()}`)
-      setUsers(res?.data || [])
-      setTotalRecords(res?.totalRecords || 0)
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
+  const filterFields = [
+    { value: 'username', label: 'By Username', placeholder: 'Enter username…' },
+    {
+      value: 'role',
+      label: 'By Role',
+      optionsPlaceholder: 'Select role…',
+      options: userTypes.map((ut) => ({ value: String(ut.id), label: ut.type }))
+    },
+    {
+      value: 'status',
+      label: 'By Status',
+      optionsPlaceholder: 'Select status…',
+      options: [
+        { value: 'true', label: 'Active' },
+        { value: 'false', label: 'Disabled' }
+      ]
     }
-  }
-
-  useEffect(() => {
-    loadUserTypes()
-    loadUsers(1)
-  }, [])
-
-  useEffect(() => {
-    if (!modalMode) return
-    function onKeyDown(e) {
-      if (e.key === 'Escape') setModalMode(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalMode])
+  ]
 
   function openAddModal() {
     setSelectedUser(null)
@@ -125,7 +122,7 @@ export default function UsersPage({ user: currentUser, notify }) {
         notify(`Password reset for "${selectedUser.username}".`, 'ok')
       }
       setModalMode(null)
-      await loadUsers(pageNumber)
+      usersQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -134,19 +131,20 @@ export default function UsersPage({ user: currentUser, notify }) {
   }
 
   async function handleDeleteUser(u) {
-    if (!window.confirm(`Delete user "${u.username}" and all of their repository permission policies?`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete user ${u.username}?`,
+      message: 'Their repository permission policies are deleted with them.',
+      confirmLabel: 'Delete user'
+    })
+    if (!confirmed) return
     try {
       await api.del(`/api/v1/User/${u.id}`)
       notify(`User "${u.username}" deleted.`, 'ok')
-      await loadUsers(pageNumber)
+      usersQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
   }
-
-  const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize))
 
   return (
     <div className="page">
@@ -162,81 +160,24 @@ export default function UsersPage({ user: currentUser, notify }) {
         )}
       </div>
 
-      <div className="card filter-bar">
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setPageNumber(1)
-            loadUsers(1)
-          }}
-        >
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 175 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="username">By Username</option>
-            <option value="role">By Role</option>
-            <option value="status">By Status</option>
-          </select>
-
-          {searchBy === 'role' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select role…</option>
-              {userTypes.map((ut) => (
-                <option key={ut.id} value={ut.id}>{ut.type}</option>
-              ))}
-            </select>
-          ) : searchBy === 'status' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select status…</option>
-              <option value="true">Active</option>
-              <option value="false">Disabled</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter username…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          <button type="submit">
-            <Icon name="search" size={14} /> Search
-          </button>
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-                setPageNumber(1)
-                loadUsers(1, '0', '')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={filterFields}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onSearch={() => {
+          setQuery({ page: 1, searchBy, value: filterValue })
+          usersQuery.reload()
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+          setQuery(NO_FILTER)
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">
@@ -313,152 +254,125 @@ export default function UsersPage({ user: currentUser, notify }) {
           </table>
         </div>
 
-        {totalPages > 1 && (
-          <div className="pagination-bar">
-            <span className="muted" style={{ fontSize: 12.5 }}>
-              Page {pageNumber} of {totalPages} ({totalRecords} accounts)
-            </span>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                className="sm"
-                disabled={pageNumber <= 1}
-                onClick={() => {
-                  const next = pageNumber - 1
-                  setPageNumber(next)
-                  loadUsers(next)
-                }}
-              >
-                Previous
-              </button>
-              <button
-                className="sm"
-                disabled={pageNumber >= totalPages}
-                onClick={() => {
-                  const next = pageNumber + 1
-                  setPageNumber(next)
-                  loadUsers(next)
-                }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={query.page}
+          pageSize={PAGE_SIZE}
+          total={totalRecords}
+          noun="accounts"
+          onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
+        />
       </div>
 
       {modalMode && (
-        <div className="modal-backdrop" onClick={() => setModalMode(null)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
-            <div className="modal-head">
-              <h2>
-                {modalMode === 'add' && 'Create User / Service Account'}
-                {modalMode === 'edit' && `Edit Account: ${selectedUser?.username}`}
-                {modalMode === 'password' && `Reset Password: ${selectedUser?.username}`}
-              </h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setModalMode(null)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-
-            {modalMode === 'password' ? (
-              <label className="field">
-                New Password
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  autoFocus
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter new password…"
-                />
-                <span className="field-hint">
-                  Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-                </span>
-              </label>
-            ) : (
-              <>
-                <div className="form-grid-2">
-                  <label className="field">
-                    Username
-                    <input
-                      type="text"
-                      required
-                      autoComplete="off"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="ci-deployer"
-                    />
-                  </label>
-                  <label className="field">
-                    Role
-                    <select
-                      value={userTypeId}
-                      onChange={(e) => setUserTypeId(e.target.value)}
-                      disabled={modalMode === 'edit' && (selectedUser?.id === 1 || selectedUser?.id === currentUser?.id)}
-                    >
-                      {userTypes.map((ut) => (
-                        <option key={ut.id} value={ut.id}>{ut.type}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
+        <Modal
+          title={
+            modalMode === 'add'
+              ? 'Create User / Service Account'
+              : modalMode === 'edit'
+                ? `Edit Account: ${selectedUser?.username}`
+                : `Reset Password: ${selectedUser?.username}`
+          }
+          onClose={() => setModalMode(null)}
+          onSubmit={handleSubmit}
+        >
+          {modalMode === 'password' ? (
+            <label className="field">
+              New Password
+              <input
+                type="password"
+                required
+                minLength={8}
+                data-autofocus
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter new password…"
+              />
+              <span className="field-hint">
+                Must be 8–64 characters with uppercase, lowercase, number, and symbol.
+              </span>
+            </label>
+          ) : (
+            <>
+              <div className="form-grid-2">
                 <label className="field">
-                  Description <span className="field-optional">(optional)</span>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                  Username
+                  <input
+                    type="text"
+                    required
+                    autoComplete="off"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="ci-deployer"
                   />
                 </label>
+                <label className="field">
+                  Role
+                  <select
+                    value={userTypeId}
+                    onChange={(e) => setUserTypeId(e.target.value)}
+                    disabled={modalMode === 'edit' && (selectedUser?.id === 1 || selectedUser?.id === currentUser?.id)}
+                  >
+                    {userTypes.map((ut) => (
+                      <option key={ut.id} value={ut.id}>{ut.type}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
-                {modalMode === 'add' && (
-                  <label className="field">
-                    Password
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                    <span className="field-hint">
-                      Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-                    </span>
-                  </label>
-                )}
+              <label className="field">
+                Description <span className="field-optional">(optional)</span>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                />
+              </label>
 
-                {modalMode === 'edit' && (
-                  <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={isActive}
-                      disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
-                      onChange={(e) => setIsActive(e.target.checked)}
-                      style={{ width: 16, height: 16 }}
-                    />
-                    <span>Account is Active (allowed to authenticate)</span>
-                  </label>
-                )}
-              </>
-            )}
+              {modalMode === 'add' && (
+                <label className="field">
+                  Password
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Must be 8–64 characters with uppercase, lowercase, number, and symbol.
+                  </span>
+                </label>
+              )}
 
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setModalMode(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {saving ? <span className="spin" /> : 'Save'}
-              </button>
-            </div>
-          </form>
-        </div>
+              {modalMode === 'edit' && (
+                <label className="row check-toggle">
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                  />
+                  <span>Account is Active (allowed to authenticate)</span>
+                </label>
+              )}
+            </>
+          )}
+
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setModalMode(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={saving}>
+              {saving ? <span className="spin" /> : 'Save'}
+            </button>
+          </div>
+        </Modal>
       )}
+      {confirmDialog}
     </div>
   )
 }

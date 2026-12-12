@@ -1,10 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, formatDate } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Modal from '../components/Modal'
+import { useApiQuery } from '../hooks/useApiQuery'
+import { useConfirm } from '../hooks/useConfirm'
+
+const FILTER_FIELDS = [
+  { value: 'name', label: 'By Webhook Name' },
+  {
+    value: 'provider',
+    label: 'By Provider',
+    optionsPlaceholder: 'Select provider…',
+    options: [
+      { value: 'slack', label: 'Slack' },
+      { value: 'discord', label: 'Discord' },
+      { value: 'teams', label: 'Microsoft Teams' }
+    ]
+  },
+  { value: 'pattern', label: 'By Repository Pattern' }
+]
 
 export default function WebhooksPage({ notify }) {
-  const [subscriptions, setSubscriptions] = useState([])
-  const [loading, setLoading] = useState(true)
+  const subscriptionsQuery = useApiQuery('/api/v1/WebhookSubscription', { onError: (err) => notify(err.message, 'err') })
+  const subscriptions = (subscriptionsQuery.data ?? subscriptionsQuery.previousData) || []
+  const loading = subscriptionsQuery.loading
 
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
@@ -21,33 +41,9 @@ export default function WebhooksPage({ notify }) {
   const [notifyOnRetention, setNotifyOnRetention] = useState(true)
   const [isEnabled, setIsEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirm, confirmDialog] = useConfirm()
 
   const [testingId, setTestingId] = useState(null)
-
-  async function loadSubscriptions() {
-    setLoading(true)
-    try {
-      const res = await api.get('/api/v1/WebhookSubscription')
-      setSubscriptions(res || [])
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    loadSubscriptions()
-  }, [])
-
-  useEffect(() => {
-    if (!modalOpen) return
-    function onKeyDown(e) {
-      if (e.key === 'Escape') setModalOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalOpen])
 
   function openCreateModal() {
     setEditingSub(null)
@@ -99,7 +95,7 @@ export default function WebhooksPage({ notify }) {
       }
 
       setModalOpen(false)
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -108,13 +104,16 @@ export default function WebhooksPage({ notify }) {
   }
 
   async function handleDelete(sub) {
-    if (!window.confirm(`Delete webhook subscription "${sub.name}"?`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete webhook ${sub.name}?`,
+      message: 'MobyGuard stops sending notifications to this endpoint.',
+      confirmLabel: 'Delete webhook'
+    })
+    if (!confirmed) return
     try {
       await api.del(`/api/v1/WebhookSubscription/${sub.id}`)
       notify(`Webhook "${sub.name}" deleted.`, 'ok')
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
@@ -129,7 +128,7 @@ export default function WebhooksPage({ notify }) {
       } else {
         notify(`Delivery failed for "${sub.name}" (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'Error'}`, 'err')
       }
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -158,58 +157,19 @@ export default function WebhooksPage({ notify }) {
         </button>
       </div>
 
-      <div className="card filter-bar">
-        <form className="row" onSubmit={(e) => e.preventDefault()}>
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 195 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="name">By Webhook Name</option>
-            <option value="provider">By Provider</option>
-            <option value="pattern">By Repository Pattern</option>
-          </select>
-
-          {searchBy === 'provider' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select provider…</option>
-              <option value="slack">Slack</option>
-              <option value="discord">Discord</option>
-              <option value="teams">Microsoft Teams</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter search value…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={FILTER_FIELDS}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">
@@ -253,7 +213,7 @@ export default function WebhooksPage({ notify }) {
                     </td>
                     <td><code>{sub.repositoryPattern}</code></td>
                     <td>
-                      <div className="row" style={{ gap: 5 }}>
+                      <div className="row gap-5">
                         {sub.notifyOnPush && <span className="badge ok">push</span>}
                         {sub.notifyOnDelete && <span className="badge err">delete</span>}
                         {sub.notifyOnRetention && <span className="badge info">retention</span>}
@@ -302,124 +262,116 @@ export default function WebhooksPage({ notify }) {
       </div>
 
       {modalOpen && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleSave}>
-            <div className="modal-head">
-              <h2>{editingSub ? `Edit Webhook: ${editingSub.name}` : 'Create Outbound Webhook'}</h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setModalOpen(false)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-
-            <div className="form-grid-2">
-              <label className="field">
-                Webhook Name
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="DevOps Slack Channel"
-                />
-              </label>
-
-              <label className="field">
-                Provider Format
-                <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                  <option value="Slack">Slack (Block Kit)</option>
-                  <option value="Discord">Discord (Rich Embed)</option>
-                  <option value="Teams">Microsoft Teams (Adaptive Card)</option>
-                </select>
-              </label>
-            </div>
-
+        <Modal
+          title={editingSub ? `Edit Webhook: ${editingSub.name}` : 'Create Outbound Webhook'}
+          onClose={() => setModalOpen(false)}
+          onSubmit={handleSave}
+        >
+          <div className="form-grid-2">
             <label className="field">
-              Incoming Webhook URL {editingSub ? '(leave blank to keep current)' : ''}
-              <input
-                type="url"
-                required={!editingSub}
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                placeholder={
-                  editingSub
-                    ? `Current: ${editingSub.targetUrl}`
-                    : provider === 'Slack'
-                      ? 'https://hooks.slack.com/services/T000.../B000.../XXXX...'
-                      : provider === 'Discord'
-                        ? 'https://discord.com/api/webhooks/123456789/abcdef...'
-                        : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
-                }
-              />
-            </label>
-
-            <label className="field">
-              Repository Pattern
+              Webhook Name
               <input
                 type="text"
                 required
-                value={repositoryPattern}
-                onChange={(e) => setRepositoryPattern(e.target.value)}
-                placeholder="*, team-a/*, or team-a/api"
+                data-autofocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="DevOps Slack Channel"
               />
             </label>
 
-            <div className="field">
-              Notification Triggers
-              <div className="row" style={{ gap: 16, marginTop: 4 }}>
-                <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
-                  <input
-                    type="checkbox"
-                    checked={notifyOnPush}
-                    onChange={(e) => setNotifyOnPush(e.target.checked)}
-                    style={{ width: 16, height: 16 }}
-                  />
-                  <b>Image Push</b>
-                </label>
-
-                <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
-                  <input
-                    type="checkbox"
-                    checked={notifyOnDelete}
-                    onChange={(e) => setNotifyOnDelete(e.target.checked)}
-                    style={{ width: 16, height: 16 }}
-                  />
-                  <b>Image Delete</b>
-                </label>
-
-                <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
-                  <input
-                    type="checkbox"
-                    checked={notifyOnRetention}
-                    onChange={(e) => setNotifyOnRetention(e.target.checked)}
-                    style={{ width: 16, height: 16 }}
-                  />
-                  <b>Retention Policy Run</b>
-                </label>
-              </div>
-            </div>
-
-            <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={isEnabled}
-                onChange={(e) => setIsEnabled(e.target.checked)}
-                style={{ width: 16, height: 16 }}
-              />
-              <span>Webhook is Enabled</span>
+            <label className="field">
+              Provider Format
+              <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+                <option value="Slack">Slack (Block Kit)</option>
+                <option value="Discord">Discord (Rich Embed)</option>
+                <option value="Teams">Microsoft Teams (Adaptive Card)</option>
+              </select>
             </label>
+          </div>
 
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {saving ? <span className="spin" /> : (editingSub ? 'Save Changes' : 'Create Webhook')}
-              </button>
+          <label className="field">
+            Incoming Webhook URL {editingSub ? '(leave blank to keep current)' : ''}
+            <input
+              type="url"
+              required={!editingSub}
+              value={targetUrl}
+              onChange={(e) => setTargetUrl(e.target.value)}
+              placeholder={
+                editingSub
+                  ? `Current: ${editingSub.targetUrl}`
+                  : provider === 'Slack'
+                    ? 'https://hooks.slack.com/services/T000.../B000.../XXXX...'
+                    : provider === 'Discord'
+                      ? 'https://discord.com/api/webhooks/123456789/abcdef...'
+                      : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
+              }
+            />
+          </label>
+
+          <label className="field">
+            Repository Pattern
+            <input
+              type="text"
+              required
+              value={repositoryPattern}
+              onChange={(e) => setRepositoryPattern(e.target.value)}
+              placeholder="*, team-a/*, or team-a/api"
+            />
+          </label>
+
+          <div className="field">
+            Notification Triggers
+            <div className="row check-group">
+              <label className="row check-option">
+                <input
+                  type="checkbox"
+                  checked={notifyOnPush}
+                  onChange={(e) => setNotifyOnPush(e.target.checked)}
+                />
+                <b>Image Push</b>
+              </label>
+
+              <label className="row check-option">
+                <input
+                  type="checkbox"
+                  checked={notifyOnDelete}
+                  onChange={(e) => setNotifyOnDelete(e.target.checked)}
+                />
+                <b>Image Delete</b>
+              </label>
+
+              <label className="row check-option">
+                <input
+                  type="checkbox"
+                  checked={notifyOnRetention}
+                  onChange={(e) => setNotifyOnRetention(e.target.checked)}
+                />
+                <b>Retention Policy Run</b>
+              </label>
             </div>
-          </form>
-        </div>
+          </div>
+
+          <label className="row check-toggle">
+            <input
+              type="checkbox"
+              checked={isEnabled}
+              onChange={(e) => setIsEnabled(e.target.checked)}
+            />
+            <span>Webhook is Enabled</span>
+          </label>
+
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={saving}>
+              {saving ? <span className="spin" /> : (editingSub ? 'Save Changes' : 'Create Webhook')}
+            </button>
+          </div>
+        </Modal>
       )}
+      {confirmDialog}
     </div>
   )
 }

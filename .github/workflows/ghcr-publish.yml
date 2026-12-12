@@ -76,10 +76,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: web/package-lock.json
 
-      - name: Build frontend
+      - name: Lint and build frontend
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
+          npm run lint
           npm run build
 
   release:
