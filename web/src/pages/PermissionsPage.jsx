@@ -418,7 +418,7 @@ export default function PermissionsPage({ user, notify }) {
 
           <div className="field">
             Repositories
-            <div className="row gap-6">
+            <div className="input-with-button">
               <input
                 type="text"
                 value={patternInput}
@@ -510,7 +510,7 @@ export default function PermissionsPage({ user, notify }) {
                   checked={formDelete}
                   onChange={(e) => setFormDelete(e.target.checked)}
                 />
-                Delete <span className="muted">delete images</span>
+                Delete <span className="muted">remove images and tags</span>
               </label>
             </div>
           </div>

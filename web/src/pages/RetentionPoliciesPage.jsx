@@ -567,7 +567,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     const outcome = OUTCOMES[item.action] || { label: item.action, tone: '' }
                     return (
                       <tr key={idx}>
-                        <td className="mono">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</td>
+                        <td className="mono nowrap">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</td>
                         <td><Digest value={item.digest} short /></td>
                         <td className="muted nowrap">{formatDate(item.createdAt)}</td>
                         <td><span className={`badge ${outcome.tone}`}>{outcome.label}</span></td>

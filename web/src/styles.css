@@ -249,6 +249,8 @@ input:disabled, select:disabled { opacity: .6; }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text); }
 .field input, .field select, .field textarea { font-weight: 400; font-size: 14px; width: 100%; }
+.input-with-button { display: flex; gap: 6px; }
+.field .input-with-button input { flex: 1; width: auto; }
 .field-hint { font-size: 12.5px; color: var(--muted); font-weight: 400; line-height: 1.45; }
 .field-optional { font-weight: 400; color: var(--dim); }
 .user-description { font-size: 13px; margin-top: 2px; max-width: 46ch; white-space: pre-wrap; overflow-wrap: anywhere; }
