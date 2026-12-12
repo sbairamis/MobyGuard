@@ -7,18 +7,18 @@ import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
 
 const FILTER_FIELDS = [
-  { value: 'name', label: 'By Webhook Name' },
+  { value: 'name', label: 'Name', placeholder: 'Name contains…' },
   {
     value: 'provider',
-    label: 'By Provider',
-    optionsPlaceholder: 'Select provider…',
+    label: 'App',
+    optionsPlaceholder: 'Any app',
     options: [
       { value: 'slack', label: 'Slack' },
       { value: 'discord', label: 'Discord' },
       { value: 'teams', label: 'Microsoft Teams' }
     ]
   },
-  { value: 'pattern', label: 'By Repository Pattern' }
+  { value: 'pattern', label: 'Repository', placeholder: 'Repository pattern contains…' }
 ]
 
 export default function WebhooksPage({ notify }) {
@@ -26,7 +26,7 @@ export default function WebhooksPage({ notify }) {
   const subscriptions = (subscriptionsQuery.data ?? subscriptionsQuery.previousData) || []
   const loading = subscriptionsQuery.loading
 
-  const [searchBy, setSearchBy] = useState('0')
+  const [searchBy, setSearchBy] = useState('name')
   const [filterValue, setFilterValue] = useState('')
 
   const [modalOpen, setModalOpen] = useState(false)
@@ -88,10 +88,10 @@ export default function WebhooksPage({ notify }) {
 
       if (editingSub) {
         await api.put(`/api/v1/WebhookSubscription/${editingSub.id}`, payload)
-        notify(`Webhook "${payload.name}" updated.`, 'ok')
+        notify(`Changes to ${payload.name} saved`, 'ok')
       } else {
         await api.post('/api/v1/WebhookSubscription', payload)
-        notify(`Webhook "${payload.name}" created.`, 'ok')
+        notify(`${payload.name} added`, 'ok')
       }
 
       setModalOpen(false)
@@ -105,14 +105,14 @@ export default function WebhooksPage({ notify }) {
 
   async function handleDelete(sub) {
     const confirmed = await confirm({
-      title: `Delete webhook ${sub.name}?`,
-      message: 'MobyGuard stops sending notifications to this endpoint.',
-      confirmLabel: 'Delete webhook'
+      title: `Remove ${sub.name}?`,
+      message: 'MobyGuard stops posting to this channel. The channel itself is not changed.',
+      confirmLabel: 'Remove channel'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/WebhookSubscription/${sub.id}`)
-      notify(`Webhook "${sub.name}" deleted.`, 'ok')
+      notify(`${sub.name} removed`, 'ok')
       subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -124,9 +124,9 @@ export default function WebhooksPage({ notify }) {
     try {
       const res = await api.post(`/api/v1/WebhookSubscription/${sub.id}/test`)
       if (res?.success) {
-        notify(`Test notification delivered to "${sub.name}" (${res.provider}, HTTP ${res.statusCode}).`, 'ok')
+        notify(`Test message delivered to ${sub.name}`, 'ok')
       } else {
-        notify(`Delivery failed for "${sub.name}" (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'Error'}`, 'err')
+        notify(`${sub.name} did not accept the test message (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'no answer'}`, 'err')
       }
       subscriptionsQuery.reload()
     } catch (err) {
@@ -137,7 +137,7 @@ export default function WebhooksPage({ notify }) {
   }
 
   const filtered = subscriptions.filter((sub) => {
-    if (searchBy === '0' || !filterValue.trim()) return true
+    if (!filterValue.trim()) return true
     const val = filterValue.trim().toLowerCase()
     if (searchBy === 'name') return sub.name.toLowerCase().includes(val)
     if (searchBy === 'provider') return sub.provider.toLowerCase() === val
@@ -145,15 +145,20 @@ export default function WebhooksPage({ notify }) {
     return true
   })
 
+  const providerName = (p) => (p === 'Teams' ? 'Microsoft Teams' : p)
+  const topics = (sub) =>
+    [sub.notifyOnPush && 'pushes', sub.notifyOnDelete && 'deletes', sub.notifyOnRetention && 'retention runs'].filter(Boolean)
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>Outbound Webhooks</h1>
+          <h1>Notifications</h1>
+          <p className="sub">Post pushes, deletes and retention runs to a Slack, Teams or Discord channel.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />
-          New Webhook
+          Add channel
         </button>
       </div>
 
@@ -165,10 +170,7 @@ export default function WebhooksPage({ notify }) {
           setSearchBy(field)
           setFilterValue(value)
         }}
-        onClear={() => {
-          setSearchBy('0')
-          setFilterValue('')
-        }}
+        onClear={() => setFilterValue('')}
       />
 
       <div className="card tight">
@@ -176,85 +178,80 @@ export default function WebhooksPage({ notify }) {
           <table>
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Provider</th>
-                <th>Repo Pattern</th>
-                <th>Triggers</th>
+                <th>Channel</th>
+                <th>Repositories</th>
+                <th>Posts about</th>
                 <th>Status</th>
-                <th>Last Delivery</th>
-                <th className="num">Actions</th>
+                <th>Last post</th>
+                <th className="num"><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !subscriptions.length ? (
                 <tr>
-                  <td colSpan={8} className="empty">
-                    <span className="spin" /> Loading webhooks…
+                  <td colSpan={6} className="empty">
+                    <span className="spin" /> Loading channels…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="empty">
-                    No outbound webhooks configured.
+                  <td colSpan={6} className="empty">
+                    {subscriptions.length
+                      ? 'No channel matches this search.'
+                      : 'No channels yet. Add one to hear about pushes and deletes where your team already talks.'}
                   </td>
                 </tr>
               ) : (
-                filtered.map((sub) => (
-                  <tr key={sub.id}>
-                    <td className="mono muted">#{sub.id}</td>
-                    <td><b>{sub.name}</b></td>
-                    <td>
-                      <span className={`badge ${
-                        sub.provider === 'Slack' ? 'accent' : sub.provider === 'Discord' ? 'purple' : 'info'
-                      }`}>
-                        {sub.provider === 'Teams' ? 'Microsoft Teams' : sub.provider}
-                      </span>
-                    </td>
-                    <td><code>{sub.repositoryPattern}</code></td>
-                    <td>
-                      <div className="row gap-5">
-                        {sub.notifyOnPush && <span className="badge ok">push</span>}
-                        {sub.notifyOnDelete && <span className="badge err">delete</span>}
-                        {sub.notifyOnRetention && <span className="badge info">retention</span>}
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`badge ${sub.isEnabled ? 'ok' : 'err'}`}>
-                        {sub.isEnabled ? 'Enabled' : 'Disabled'}
-                      </span>
-                    </td>
-                    <td className="muted">
-                      {sub.lastTriggeredAt ? (
-                        <span>
-                          {formatDate(sub.lastTriggeredAt)}{' '}
-                          <span className={`badge ${sub.lastStatusCode >= 200 && sub.lastStatusCode < 300 ? 'ok' : 'err'}`}>
-                            {sub.lastStatusCode ? `HTTP ${sub.lastStatusCode}` : 'Failed'}
-                          </span>
+                filtered.map((sub) => {
+                  const delivered = sub.lastStatusCode >= 200 && sub.lastStatusCode < 300
+                  const about = topics(sub)
+                  return (
+                    <tr key={sub.id}>
+                      <td>
+                        <div className="cell-title">{sub.name}</div>
+                        <div className="cell-sub">{providerName(sub.provider)}</div>
+                      </td>
+                      <td><code className="pattern-code">{sub.repositoryPattern}</code></td>
+                      <td>{about.length ? about.join(', ').replace(/^./, (c) => c.toUpperCase()) : <span className="muted">Nothing</span>}</td>
+                      <td>
+                        <span className={`status ${sub.isEnabled ? 'ok' : 'off'}`}>
+                          {sub.isEnabled ? 'Enabled' : 'Disabled'}
                         </span>
-                      ) : (
-                        'Never'
-                      )}
-                    </td>
-                    <td className="num">
-                      <div className="actions">
-                        <button
-                          className="primary sm"
-                          disabled={testingId === sub.id}
-                          onClick={() => handleTest(sub)}
-                        >
-                          {testingId === sub.id ? <span className="spin" /> : 'Test'}
-                        </button>
-                        <button className="sm" onClick={() => openEditModal(sub)}>
-                          <Icon name="edit" size={13} /> Edit
-                        </button>
-                        <button className="danger sm" aria-label={`Delete webhook ${sub.name}`} onClick={() => handleDelete(sub)}>
-                          <Icon name="trash" size={13} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="nowrap">
+                        {sub.lastTriggeredAt ? (
+                          <>
+                            <div>{formatDate(sub.lastTriggeredAt)}</div>
+                            <div className={`cell-sub ${delivered ? '' : 'warn-text'}`}>
+                              {delivered ? 'Delivered' : 'Failed'}
+                              {sub.lastStatusCode ? ` (HTTP ${sub.lastStatusCode})` : ''}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="muted">Never</span>
+                        )}
+                      </td>
+                      <td className="num">
+                        <div className="actions">
+                          <button
+                            className="sm"
+                            disabled={testingId === sub.id}
+                            title="Post a test message to this channel"
+                            onClick={() => handleTest(sub)}
+                          >
+                            {testingId === sub.id ? <span className="spin" /> : 'Send test'}
+                          </button>
+                          <button className="ghost icon-btn sm" aria-label={`Edit ${sub.name}`} title="Edit" onClick={() => openEditModal(sub)}>
+                            <Icon name="edit" size={14} />
+                          </button>
+                          <button className="ghost danger icon-btn sm" aria-label={`Delete webhook ${sub.name}`} title="Remove" onClick={() => handleDelete(sub)}>
+                            <Icon name="trash" size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
@@ -263,43 +260,44 @@ export default function WebhooksPage({ notify }) {
 
       {modalOpen && (
         <Modal
-          title={editingSub ? `Edit Webhook: ${editingSub.name}` : 'Create Outbound Webhook'}
+          title={editingSub ? `Edit ${editingSub.name}` : 'Add a channel'}
           onClose={() => setModalOpen(false)}
           onSubmit={handleSave}
         >
           <div className="form-grid-2">
             <label className="field">
-              Webhook Name
+              Name
               <input
                 type="text"
                 required
                 data-autofocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="DevOps Slack Channel"
+                placeholder="Team A deploys"
               />
             </label>
 
             <label className="field">
-              Provider Format
+              App
               <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-                <option value="Slack">Slack (Block Kit)</option>
-                <option value="Discord">Discord (Rich Embed)</option>
-                <option value="Teams">Microsoft Teams (Adaptive Card)</option>
+                <option value="Slack">Slack</option>
+                <option value="Discord">Discord</option>
+                <option value="Teams">Microsoft Teams</option>
               </select>
             </label>
           </div>
 
           <label className="field">
-            Incoming Webhook URL {editingSub ? '(leave blank to keep current)' : ''}
+            Incoming webhook URL
             <input
               type="url"
+              spellCheck={false}
               required={!editingSub}
               value={targetUrl}
               onChange={(e) => setTargetUrl(e.target.value)}
               placeholder={
                 editingSub
-                  ? `Current: ${editingSub.targetUrl}`
+                  ? editingSub.targetUrl
                   : provider === 'Slack'
                     ? 'https://hooks.slack.com/services/T000.../B000.../XXXX...'
                     : provider === 'Discord'
@@ -307,21 +305,30 @@ export default function WebhooksPage({ notify }) {
                       : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
               }
             />
+            <span className="field-hint">
+              {editingSub
+                ? 'Leave it empty to keep the current URL.'
+                : `Create it in ${provider === 'Teams' ? 'Microsoft Teams' : provider} for the channel to post to. Only public HTTPS addresses are accepted.`}
+            </span>
           </label>
 
           <label className="field">
-            Repository Pattern
+            Repositories
             <input
               type="text"
               required
               value={repositoryPattern}
               onChange={(e) => setRepositoryPattern(e.target.value)}
+              spellCheck={false}
               placeholder="*, team-a/*, or team-a/api"
             />
+            <span className="field-hint">
+              <code>*</code> for every repository, <code>namespace/*</code> for a namespace, or one repository name.
+            </span>
           </label>
 
           <div className="field">
-            Notification Triggers
+            Post about
             <div className="row check-group">
               <label className="row check-option">
                 <input
@@ -329,7 +336,7 @@ export default function WebhooksPage({ notify }) {
                   checked={notifyOnPush}
                   onChange={(e) => setNotifyOnPush(e.target.checked)}
                 />
-                <b>Image Push</b>
+                Pushes
               </label>
 
               <label className="row check-option">
@@ -338,7 +345,7 @@ export default function WebhooksPage({ notify }) {
                   checked={notifyOnDelete}
                   onChange={(e) => setNotifyOnDelete(e.target.checked)}
                 />
-                <b>Image Delete</b>
+                Deletes
               </label>
 
               <label className="row check-option">
@@ -347,7 +354,7 @@ export default function WebhooksPage({ notify }) {
                   checked={notifyOnRetention}
                   onChange={(e) => setNotifyOnRetention(e.target.checked)}
                 />
-                <b>Retention Policy Run</b>
+                Retention runs
               </label>
             </div>
           </div>
@@ -358,7 +365,7 @@ export default function WebhooksPage({ notify }) {
               checked={isEnabled}
               onChange={(e) => setIsEnabled(e.target.checked)}
             />
-            <span>Webhook is Enabled</span>
+            <span>Enabled</span>
           </label>
 
           <div className="modal-foot">
@@ -366,7 +373,7 @@ export default function WebhooksPage({ notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingSub ? 'Save Changes' : 'Create Webhook')}
+              {saving ? <span className="spin" /> : (editingSub ? 'Save changes' : 'Add channel')}
             </button>
           </div>
         </Modal>

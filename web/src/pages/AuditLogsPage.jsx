@@ -8,37 +8,53 @@ import { useApiQuery } from '../hooks/useApiQuery'
 const PAGE_SIZE = 20
 
 const FILTER_FIELDS = [
-  { value: '1', label: 'By Actor' },
-  { value: '7', label: 'By Target' },
-  { value: '9', label: 'By User ID', placeholder: 'Enter numeric user ID…' },
-  { value: '2', label: 'By Repository' },
-  { value: '3', label: 'By Actions' },
-  { value: '4', label: 'By Event Type', optionsPlaceholder: 'Select event type…' },
-  { value: '8', label: 'By Details' },
-  { value: '5', label: 'By Client IP' }
+  { value: '1', label: 'Who', placeholder: 'Username contains…' },
+  { value: '2', label: 'Repository', placeholder: 'Repository contains…' },
+  { value: '4', label: 'Event', optionsPlaceholder: 'Any event' },
+  { value: '7', label: 'Target', placeholder: 'Target contains…' },
+  { value: '9', label: 'User ID', placeholder: 'A user ID, like 4' },
+  { value: '3', label: 'Actions', placeholder: 'pull, push or delete' },
+  { value: '8', label: 'Details', placeholder: 'Details contain…' },
+  { value: '5', label: 'Client IP', placeholder: 'Address contains…' }
 ]
 
-const NO_FILTER = { page: 1, searchBy: '0', value: '' }
+const NO_FILTER = { page: 1, searchBy: '1', value: '' }
+
+// "Manifest_Pushed" reads as "Manifest pushed".
+function eventName(code) {
+  if (!code) return '—'
+  const words = code.replace(/_/g, ' ').toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function eventTone(code) {
+  if (code?.endsWith('_Deleted') || code?.endsWith('_Failed')) return 'err'
+  if (code?.startsWith('Password_')) return 'warn'
+  if (['Token_Issued', 'Manifest_Pulled', 'Webhook_Tested', 'Login_Succeeded'].includes(code)) return 'info'
+  return 'ok'
+}
 
 export default function AuditLogsPage({ notify }) {
-  // The filter as edited in the bar, and the one the table shows (applied on Search).
-  const [searchBy, setSearchBy] = useState('0')
+  // The search as edited in the bar, and the one the table shows (applied on Search).
+  const [searchBy, setSearchBy] = useState('1')
   const [valueStr, setValueStr] = useState('')
   const [query, setQuery] = useState(NO_FILTER)
 
   const filtersQuery = useApiQuery('/api/v1/AuditLog/filters')
   const descriptions = Object.keys(filtersQuery.data?.valuesStr?.description || {})
   const filterFields = FILTER_FIELDS.map((f) =>
-    f.value === '4' ? { ...f, options: descriptions.map((d) => ({ value: d, label: d })) } : f
+    f.value === '4' ? { ...f, options: descriptions.map((d) => ({ value: d, label: eventName(d) })) } : f
   )
 
+  // A field is sent only with a value: an empty search shows everything.
+  const searchValue = query.value.trim()
   const params = new URLSearchParams({
     PageNumber: String(query.page),
     PageSize: String(PAGE_SIZE),
-    SearchBy: query.searchBy
+    SearchBy: searchValue ? query.searchBy : '0'
   })
-  if (query.value.trim()) {
-    params.set('ValueStr', query.value.trim())
+  if (searchValue) {
+    params.set('ValueStr', searchValue)
   }
 
   const logsQuery = useApiQuery(`/api/v1/AuditLog?${params}`, { onError: (err) => notify(err.message, 'err') })
@@ -51,7 +67,8 @@ export default function AuditLogsPage({ notify }) {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>Audit Logs</h1>
+          <h1>Audit log</h1>
+          <p className="sub">Every sign-in, push, pull, delete and change, newest first.</p>
         </div>
         <button onClick={logsQuery.reload} disabled={loading}>
           <Icon name="refresh" size={15} />
@@ -72,9 +89,8 @@ export default function AuditLogsPage({ notify }) {
           logsQuery.reload()
         }}
         onClear={() => {
-          setSearchBy('0')
           setValueStr('')
-          setQuery(NO_FILTER)
+          setQuery({ ...NO_FILTER, searchBy })
         }}
       />
 
@@ -83,63 +99,52 @@ export default function AuditLogsPage({ notify }) {
           <table>
             <thead>
               <tr>
-                <th>ID</th>
+                <th>When</th>
                 <th>Event</th>
-                <th>Actor</th>
-                <th>Target</th>
-                <th>Repository / Scope</th>
-                <th>Actions</th>
+                <th>Who</th>
+                <th>What</th>
                 <th>Details</th>
-                <th>Client IP</th>
-                <th>Timestamp</th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !logs.length ? (
                 <tr>
-                  <td colSpan={9} className="empty">
-                    <span className="spin" /> Loading audit logs…
+                  <td colSpan={5} className="empty">
+                    <span className="spin" /> Loading the audit log…
                   </td>
                 </tr>
               ) : logs.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="empty">No matching audit logs found.</td>
+                  <td colSpan={5} className="empty">
+                    {searchValue ? 'No event matches this search.' : 'Nothing has happened yet.'}
+                  </td>
                 </tr>
               ) : (
                 logs.map((log) => (
                   <tr key={log.id}>
-                    <td className="mono muted">#{log.id}</td>
-                    <td>
-                      <span className={`badge ${
-                        log.description?.endsWith('_Deleted')
-                          ? 'err'
-                          : log.description?.startsWith('Password_')
-                            ? 'warn'
-                            : log.description === 'Token_Issued'
-                              || log.description === 'Manifest_Pulled'
-                              || log.description === 'Webhook_Tested'
-                              || log.description === 'Login_Succeeded'
-                              ? 'info'
-                              : 'ok'
-                      }`}>
-                        {log.description}
+                    <td className="muted nowrap">{formatDate(log.createdAt, { seconds: true })}</td>
+                    <td className="nowrap">
+                      <span className={`badge ${eventTone(log.description)}`} title={log.description}>
+                        {eventName(log.description)}
                       </span>
                     </td>
                     <td>
-                      <b>{log.username}</b>
-                      {log.actorUserId != null && <span className="mono muted"> #{log.actorUserId}</span>}
+                      <div className="cell-title" title={log.actorUserId != null ? `User ID ${log.actorUserId}` : undefined}>
+                        {log.username}
+                      </div>
+                      {log.clientIp && <div className="cell-sub mono">{log.clientIp}</div>}
                     </td>
                     <td>
-                      {log.target ? <code>{log.target}</code> : '—'}
-                      {log.targetUserId != null && <span className="mono muted"> #{log.targetUserId}</span>}
+                      {log.repository && <div><code className="code-sm">{log.repository}</code></div>}
+                      {log.target && (
+                        <div className={log.repository ? 'cell-sub' : ''} title={log.targetUserId != null ? `User ID ${log.targetUserId}` : undefined}>
+                          {log.target}
+                        </div>
+                      )}
+                      {log.actions && <div className="cell-sub">{log.actions.split(',').map((a) => a.trim()).join(', ')}</div>}
+                      {!log.repository && !log.target && !log.actions && <span className="dim">—</span>}
                     </td>
-                    <td>{log.repository ? <code>{log.repository}</code> : '—'}</td>
-                    <td>
-                      {log.actions ? <span className="badge accent">{log.actions}</span> : '—'}
-                    </td>
-                    <td className="muted">{log.details || '—'}</td>
-                    <td className="mono muted">{log.clientIp || '—'}</td>
-                    <td className="muted">{formatDate(log.createdAt)}</td>
+                    <td className="muted small">{log.details || '—'}</td>
                   </tr>
                 ))
               )}
