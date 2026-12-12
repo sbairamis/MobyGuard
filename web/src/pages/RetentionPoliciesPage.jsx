@@ -1,18 +1,19 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
 import FilterBar from '../components/FilterBar'
+import Digest from '../components/Digest'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
 
 const FILTER_FIELDS = [
-  { value: 'name', label: 'By Policy Name' },
-  { value: 'pattern', label: 'By Repository Pattern' },
+  { value: 'name', label: 'Name', placeholder: 'Name contains…' },
+  { value: 'pattern', label: 'Repository', placeholder: 'Repository pattern contains…' },
   {
     value: 'status',
-    label: 'By Status',
-    optionsPlaceholder: 'Select status…',
+    label: 'Status',
+    optionsPlaceholder: 'Any status',
     options: [
       { value: 'enabled', label: 'Enabled' },
       { value: 'disabled', label: 'Disabled' }
@@ -20,12 +21,41 @@ const FILTER_FIELDS = [
   }
 ]
 
+const SCHEDULES = { 1: 'Every hour', 24: 'Every day', 168: 'Every week', 720: 'Every 30 days' }
+
+const OUTCOMES = {
+  Deleted: { label: 'Deleted', tone: 'err' },
+  WouldDelete: { label: 'Would delete', tone: 'err' },
+  Kept: { label: 'Kept', tone: 'ok' },
+  SkippedSharedDigest: { label: 'Kept, shared', tone: 'info' },
+  Error: { label: 'Failed', tone: 'warn' }
+}
+
+function splitPatterns(text) {
+  return String(text || '').split(/[\s,]+/).filter(Boolean)
+}
+
+function scheduleName(hours) {
+  return SCHEDULES[hours] || `Every ${hours} hours`
+}
+
+// "Keeps the newest 10 images, deletes others after 90 days" in plain words.
+function describeRules(policy) {
+  const keep = policy.keepLastCount
+  const age = policy.maxAgeDays
+  const images = (n) => `${n} ${n === 1 ? 'image' : 'images'}`
+  if (keep != null && age != null) return `Older than ${age} days, beyond the newest ${images(keep)}`
+  if (keep != null) return `All but the newest ${images(keep)}`
+  if (age != null) return `Images older than ${age} days`
+  return 'Nothing: no rule set'
+}
+
 export default function RetentionPoliciesPage({ notify }) {
   const policiesQuery = useApiQuery('/api/v1/RetentionPolicy', { onError: (err) => notify(err.message, 'err') })
   const policies = (policiesQuery.data ?? policiesQuery.previousData) || []
   const loading = policiesQuery.loading
 
-  const [searchBy, setSearchBy] = useState('0')
+  const [searchBy, setSearchBy] = useState('name')
   const [filterValue, setFilterValue] = useState('')
 
   const [modalOpen, setModalOpen] = useState(false)
@@ -71,8 +101,8 @@ export default function RetentionPoliciesPage({ notify }) {
       const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
       if (!report.dryRun) {
         notify(
-          `Executed "${report.policyName}": deleted ${report.deletedDigestsCount} image(s) (${report.deletedTagsCount} tag(s))` +
-            (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
+          `${report.policyName} ran: ${report.deletedDigestsCount} ${report.deletedDigestsCount === 1 ? 'image' : 'images'} deleted` +
+            (problems > 0 ? `, ${problems} ${problems === 1 ? 'problem' : 'problems'}. The report lists them.` : ''),
           problems > 0 ? 'err' : 'ok'
         )
         policiesQuery.reload()
@@ -148,10 +178,10 @@ export default function RetentionPoliciesPage({ notify }) {
 
       if (editingPolicy) {
         await api.put(`/api/v1/RetentionPolicy/${editingPolicy.id}`, payload)
-        notify(`Retention policy "${payload.name}" updated.`, 'ok')
+        notify(`Changes to ${payload.name} saved`, 'ok')
       } else {
         await api.post('/api/v1/RetentionPolicy', payload)
-        notify(`Retention policy "${payload.name}" created.`, 'ok')
+        notify(`Retention policy ${payload.name} created`, 'ok')
       }
       setModalOpen(false)
       policiesQuery.reload()
@@ -164,14 +194,14 @@ export default function RetentionPoliciesPage({ notify }) {
 
   async function handleDeletePolicy(policy) {
     const confirmed = await confirm({
-      title: `Delete retention policy ${policy.name}?`,
+      title: `Delete ${policy.name}?`,
       message: 'The policy and its schedule are removed. Images in the registry are not changed.',
       confirmLabel: 'Delete policy'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/RetentionPolicy/${policy.id}`)
-      notify(`Retention policy "${policy.name}" deleted.`, 'ok')
+      notify(`Retention policy ${policy.name} deleted`, 'ok')
       policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -182,7 +212,7 @@ export default function RetentionPoliciesPage({ notify }) {
     if (!dryRun) {
       const confirmed = await confirm({
         title: `Run ${policy.name} now?`,
-        message: 'Images that match its rules are deleted from the registry permanently. Use Dry-Run to see them first.',
+        message: 'Images that match its rules are deleted from the registry for good. Use Preview to see them first.',
         confirmLabel: 'Run now'
       })
       if (!confirmed) return
@@ -200,7 +230,7 @@ export default function RetentionPoliciesPage({ notify }) {
   }
 
   const filteredPolicies = policies.filter((p) => {
-    if (searchBy === '0' || !filterValue.trim()) return true
+    if (!filterValue.trim()) return true
     const val = filterValue.trim().toLowerCase()
     if (searchBy === 'name') return p.name.toLowerCase().includes(val)
     if (searchBy === 'pattern') return p.repositoryPattern.toLowerCase().includes(val)
@@ -212,11 +242,12 @@ export default function RetentionPoliciesPage({ notify }) {
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>Retention Policies</h1>
+          <h1>Retention policies</h1>
+          <p className="sub">Delete old images automatically. Images with a protected tag are always kept.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />
-          New Retention Policy
+          New policy
         </button>
       </div>
 
@@ -228,10 +259,7 @@ export default function RetentionPoliciesPage({ notify }) {
           setSearchBy(field)
           setFilterValue(value)
         }}
-        onClear={() => {
-          setSearchBy('0')
-          setFilterValue('')
-        }}
+        onClear={() => setFilterValue('')}
       />
 
       <div className="card tight">
@@ -239,85 +267,78 @@ export default function RetentionPoliciesPage({ notify }) {
           <table>
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Policy Name</th>
-                <th>Repo Pattern</th>
-                <th>Retention Rules</th>
-                <th>Protected Tags</th>
+                <th>Policy</th>
+                <th>What it deletes</th>
                 <th>Schedule</th>
                 <th>Status</th>
-                <th>Last Run</th>
-                <th className="num">Actions</th>
+                <th>Last run</th>
+                <th className="num"><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !policies.length ? (
                 <tr>
-                  <td colSpan={9} className="empty">
+                  <td colSpan={6} className="empty">
                     <span className="spin" /> Loading retention policies…
                   </td>
                 </tr>
               ) : filteredPolicies.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="empty">
-                    No retention policies found.
+                  <td colSpan={6} className="empty">
+                    {policies.length
+                      ? 'No policy matches this search.'
+                      : 'No policies yet. Without one, images stay in the registry until someone deletes them.'}
                   </td>
                 </tr>
               ) : (
                 filteredPolicies.map((p) => (
                   <tr key={p.id}>
-                    <td className="mono muted">#{p.id}</td>
-                    <td><b>{p.name}</b></td>
-                    <td><code>{p.repositoryPattern}</code></td>
                     <td>
-                      <div className="row gap-6">
-                        {p.keepLastCount != null && (
-                          <span className="badge info">Keep last {p.keepLastCount} {p.keepLastCount === 1 ? 'image' : 'images'}</span>
-                        )}
-                        {p.maxAgeDays != null && (
-                          <span className="badge accent">Max age {p.maxAgeDays}d</span>
+                      <div className="cell-title">{p.name}</div>
+                      <div className="cell-sub"><code className="code-sm">{p.repositoryPattern}</code></div>
+                    </td>
+                    <td>
+                      <div>{describeRules(p)}</div>
+                      <div className="cell-sub">
+                        {p.protectedTagPatterns ? (
+                          <>Keeps tags <span className="mono">{splitPatterns(p.protectedTagPatterns).join(', ')}</span></>
+                        ) : (
+                          'No protected tags'
                         )}
                       </div>
                     </td>
                     <td>
-                      {p.protectedTagPatterns ? (
-                        <code>{p.protectedTagPatterns}</code>
-                      ) : (
-                        <span className="muted">None</span>
-                      )}
+                      <div className="schedule-cell">
+                        <span>{p.runIntervalHours ? scheduleName(p.runIntervalHours) : 'By hand only'}</span>
+                        {p.runIntervalHours > 0 && (
+                          <span className="cell-sub">
+                            {p.isEnabled && p.nextRunAt ? `Next ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
-                      {p.runIntervalHours ? (
-                        <div className="schedule-cell">
-                        <span className="badge purple">
-                          {p.runIntervalHours === 1
-                            ? 'Hourly'
-                            : p.runIntervalHours === 24
-                              ? 'Daily'
-                              : p.runIntervalHours === 168
-                                ? 'Weekly'
-                                : p.runIntervalHours === 720
-                                  ? 'Monthly'
-                                  : `Every ${p.runIntervalHours}h`}
-                        </span>
-                        <span className="muted small">
-                          {p.isEnabled && p.nextRunAt ? `Next: ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
-                        </span>
-                        </div>
-                      ) : (
-                        <span className="muted">Manual Only</span>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`badge ${p.isEnabled ? 'ok' : 'err'}`}>
+                      <span className={`status ${p.isEnabled ? 'ok' : 'off'}`}>
                         {p.isEnabled ? 'Enabled' : 'Disabled'}
                       </span>
                     </td>
-                    <td className="muted">
-                      {p.lastRunAt ? (
-                        <span>{formatDate(p.lastRunAt)} ({p.lastDeletedTagsCount} deleted)</span>
+                    <td className="nowrap">
+                      {runningId === p.id ? (
+                        <span className="inline-status" role="status">
+                          <span className="spin" />
+                          {runProgress?.total > 0
+                            ? `Running, ${runProgress.processed} of ${runProgress.total} repositories`
+                            : 'Starting…'}
+                        </span>
+                      ) : p.lastRunAt ? (
+                        <>
+                          <div>{formatDate(p.lastRunAt)}</div>
+                          <div className="cell-sub">
+                            {p.lastDeletedTagsCount} {p.lastDeletedTagsCount === 1 ? 'tag' : 'tags'} deleted
+                          </div>
+                        </>
                       ) : (
-                        'Never'
+                        <span className="muted">Never</span>
                       )}
                     </td>
                     <td className="num">
@@ -325,31 +346,24 @@ export default function RetentionPoliciesPage({ notify }) {
                         <button
                           className="sm"
                           disabled={runningId === p.id}
-                          title="Dry-Run Preview (no deletions)"
+                          title="See what it would delete, without deleting anything"
                           onClick={() => handleRunPolicy(p, true)}
                         >
-                          {runningId === p.id ? (
-                            <>
-                              <span className="spin" />
-                              {runProgress?.total > 0 && ` ${runProgress.processed}/${runProgress.total}`}
-                            </>
-                          ) : (
-                            'Dry-Run'
-                          )}
+                          <Icon name="eye" size={13} /> Preview
                         </button>
                         <button
-                          className="primary sm"
+                          className="sm"
                           disabled={runningId === p.id}
-                          title="Execute retention policy now"
+                          title="Delete the images it matches now"
                           onClick={() => handleRunPolicy(p, false)}
                         >
-                          Run Now
+                          <Icon name="play" size={13} /> Run now
                         </button>
-                        <button className="sm" onClick={() => openEditModal(p)}>
-                          <Icon name="edit" size={13} /> Edit
+                        <button className="ghost icon-btn sm" aria-label={`Edit policy ${p.name}`} title="Edit" onClick={() => openEditModal(p)}>
+                          <Icon name="edit" size={14} />
                         </button>
-                        <button className="danger sm" aria-label={`Delete policy ${p.name}`} onClick={() => handleDeletePolicy(p)}>
-                          <Icon name="trash" size={13} />
+                        <button className="ghost danger icon-btn sm" aria-label={`Delete policy ${p.name}`} title="Delete" onClick={() => handleDeletePolicy(p)}>
+                          <Icon name="trash" size={14} />
                         </button>
                       </div>
                     </td>
@@ -363,27 +377,28 @@ export default function RetentionPoliciesPage({ notify }) {
 
       {modalOpen && (
         <Modal
-          title={editingPolicy ? `Edit Policy: ${editingPolicy.name}` : 'Create Retention Policy'}
+          title={editingPolicy ? `Edit ${editingPolicy.name}` : 'New retention policy'}
           onClose={() => setModalOpen(false)}
           onSubmit={handleSavePolicy}
         >
           <label className="field">
-            Policy Name
+            Name
             <input
               type="text"
               required
               data-autofocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="CI Ephemeral Tag Cleanup"
+              placeholder="CI builds cleanup"
             />
           </label>
 
           <label className="field">
-            Repository Pattern
+            Repositories
             <input
               type="text"
               required
+              spellCheck={false}
               value={repositoryPattern}
               onChange={(e) => setRepositoryPattern(e.target.value)}
               placeholder="*, ci/*, or team-a/backend"
@@ -395,31 +410,31 @@ export default function RetentionPoliciesPage({ notify }) {
 
           <div className="form-grid-2">
             <label className="field">
-              Keep Last N Images (Optional)
+              <span>Keep the newest <span className="field-optional">(optional)</span></span>
               <input
                 type="number"
                 min={1}
                 value={keepLastCount}
                 onChange={(e) => setKeepLastCount(e.target.value)}
-                placeholder="e.g. 10"
+                placeholder="10"
               />
               <span className="field-hint">
-                Always keep the newest N images per repository. An image counts once however many tags it has;
-                protected images do not use up a slot.
+                Images to keep in each repository. An image counts once however many tags it has; protected
+                images do not use up a place.
               </span>
             </label>
 
             <label className="field">
-              Max Age in Days (Optional)
+              <span>Delete after (days) <span className="field-optional">(optional)</span></span>
               <input
                 type="number"
                 min={1}
                 value={maxAgeDays}
                 onChange={(e) => setMaxAgeDays(e.target.value)}
-                placeholder="e.g. 30"
+                placeholder="30"
               />
               <span className="field-hint">
-                Delete non-protected images older than X days. With Keep Last set, the newest N are kept even when older.
+                Images older than this are deleted, except the newest ones kept above and protected ones.
               </span>
             </label>
           </div>
@@ -429,9 +444,10 @@ export default function RetentionPoliciesPage({ notify }) {
           </span>
 
           <label className="field">
-            Protected Tag Patterns
+            Protected tags
             <input
               type="text"
+              spellCheck={false}
               value={protectedTagPatterns}
               onChange={(e) => setProtectedTagPatterns(e.target.value)}
               placeholder="latest,prod*,v*"
@@ -443,16 +459,16 @@ export default function RetentionPoliciesPage({ notify }) {
           </label>
 
           <label className="field">
-            Automatic Execution Schedule
+            Runs
             <select
               value={runIntervalHours}
               onChange={(e) => setRunIntervalHours(e.target.value)}
             >
-              <option value="">Manual Only (Run on-demand)</option>
-              <option value="1">Hourly</option>
-              <option value="24">Daily</option>
-              <option value="168">Weekly</option>
-              <option value="720">Monthly</option>
+              <option value="">By hand only</option>
+              <option value="1">Every hour</option>
+              <option value="24">Every day</option>
+              <option value="168">Every week</option>
+              <option value="720">Every 30 days</option>
             </select>
           </label>
 
@@ -462,7 +478,7 @@ export default function RetentionPoliciesPage({ notify }) {
               checked={isEnabled}
               onChange={(e) => setIsEnabled(e.target.checked)}
             />
-            <span>Policy is Enabled</span>
+            <span>Enabled: runs on its schedule</span>
           </label>
 
           <div className="modal-foot">
@@ -470,7 +486,7 @@ export default function RetentionPoliciesPage({ notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingPolicy ? 'Save Changes' : 'Create Policy')}
+              {saving ? <span className="spin" /> : (editingPolicy ? 'Save changes' : 'Create policy')}
             </button>
           </div>
         </Modal>
@@ -478,33 +494,49 @@ export default function RetentionPoliciesPage({ notify }) {
 
       {executionReport && (
         <Modal
-          title={`${executionReport.dryRun ? 'Dry-Run Preview' : 'Execution Report'}: ${executionReport.policyName}`}
+          title={`${executionReport.dryRun ? 'Preview' : 'Run report'}: ${executionReport.policyName}`}
           onClose={() => setExecutionReport(null)}
           size="xl"
         >
-          <div className="row">
-            <span className="badge info">Matched Repos: {executionReport.matchedRepositoriesCount}</span>
-            <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
-            <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
-            <span className="badge err">
-              {executionReport.dryRun ? 'Would Delete' : 'Deleted'}: {executionReport.deletedDigestsCount} image(s) ({executionReport.deletedTagsCount} tag(s))
-            </span>
+          <dl className="report-summary">
+            <div>
+              <dt>Repositories</dt>
+              <dd>{executionReport.matchedRepositoriesCount}</dd>
+            </div>
+            <div>
+              <dt>Tags checked</dt>
+              <dd>{executionReport.evaluatedTagsCount}</dd>
+            </div>
+            <div>
+              <dt>Protected tags</dt>
+              <dd>{executionReport.protectedTagsCount}</dd>
+            </div>
+            <div className="err">
+              <dt>{executionReport.dryRun ? 'Would delete' : 'Deleted'}</dt>
+              <dd>
+                {executionReport.deletedDigestsCount} {executionReport.deletedDigestsCount === 1 ? 'image' : 'images'}
+                <span className="muted small"> ({executionReport.deletedTagsCount} {executionReport.deletedTagsCount === 1 ? 'tag' : 'tags'})</span>
+              </dd>
+            </div>
             {executionReport.skippedSharedDigestTagsCount > 0 && (
-              <span className="badge accent">
-                Skipped (Shared Digest): {executionReport.skippedSharedDigestTagsCount}
-              </span>
+              <div>
+                <dt>Kept, shared with a kept tag</dt>
+                <dd>{executionReport.skippedSharedDigestTagsCount}</dd>
+              </div>
             )}
             {executionReport.skippedRepositoriesCount > 0 && (
-              <span className="badge warn">
-                Skipped Repos (registry errors): {executionReport.skippedRepositoriesCount}
-              </span>
+              <div className="warn">
+                <dt>Repositories skipped</dt>
+                <dd>{executionReport.skippedRepositoriesCount}</dd>
+              </div>
             )}
             {executionReport.failedDeletionsCount > 0 && (
-              <span className="badge warn">
-                Failed Deletions: {executionReport.failedDeletionsCount}
-              </span>
+              <div className="warn">
+                <dt>Deletions failed</dt>
+                <dd>{executionReport.failedDeletionsCount}</dd>
+              </div>
             )}
-          </div>
+          </dl>
 
           {executionReport.skippedRepositoriesCount > 0 && (
             <p className="muted note">
@@ -518,40 +550,31 @@ export default function RetentionPoliciesPage({ notify }) {
             <table>
               <thead>
                 <tr>
-                  <th>Repository:Tag</th>
+                  <th>Image</th>
                   <th>Digest</th>
                   <th>Created</th>
                   <th>Outcome</th>
-                  <th>Reason</th>
+                  <th>Why</th>
                 </tr>
               </thead>
               <tbody>
                 {executionReport.items?.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="empty">No tags evaluated.</td>
+                    <td colSpan={5} className="empty">No repository matched, so no tag was checked.</td>
                   </tr>
                 ) : (
-                  executionReport.items.map((item, idx) => (
-                    <tr key={idx}>
-                      <td><code>{item.tag ? `${item.repository}:${item.tag}` : item.repository}</code></td>
-                      <td className="mono muted">{item.digest ? `${item.digest.slice(0, 19)}…` : '—'}</td>
-                      <td className="muted">{formatDate(item.createdAt)}</td>
-                      <td>
-                        <span className={`badge ${
-                          item.action === 'Deleted' || item.action === 'WouldDelete'
-                            ? 'err'
-                            : item.action === 'Error'
-                              ? 'warn'
-                              : item.action === 'SkippedSharedDigest'
-                              ? 'accent'
-                              : 'ok'
-                        }`}>
-                          {item.action}
-                        </span>
-                      </td>
-                      <td className="muted small">{item.reason}</td>
-                    </tr>
-                  ))
+                  executionReport.items.map((item, idx) => {
+                    const outcome = OUTCOMES[item.action] || { label: item.action, tone: '' }
+                    return (
+                      <tr key={idx}>
+                        <td className="mono">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</td>
+                        <td><Digest value={item.digest} short /></td>
+                        <td className="muted nowrap">{formatDate(item.createdAt)}</td>
+                        <td><span className={`badge ${outcome.tone}`}>{outcome.label}</span></td>
+                        <td className="muted small">{item.reason}</td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
@@ -573,7 +596,7 @@ export default function RetentionPoliciesPage({ notify }) {
                   }
                 }}
               >
-                Execute Policy Now
+                Run now
               </button>
             )}
           </div>

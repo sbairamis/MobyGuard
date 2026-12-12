@@ -28,7 +28,7 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
           password,
           setupToken: setupToken.trim()
         })
-        notify('Initial Admin account created.', 'ok')
+        notify('Admin account created', 'ok')
         onAuthenticated(res)
       } else {
         const res = await api.post('/api/v1/User/login', {
@@ -53,23 +53,21 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
           </div>
           <div className="brand-text">
             <b>MobyGuard</b>
-            {setupRequired && (
-              <span>
-                {tokenVerified ? 'Create Initial Admin Account' : 'Verify One-Time Setup Token'}
-              </span>
-            )}
+            <span>{setupRequired ? `First-time setup, step ${tokenVerified ? 2 : 1} of 2` : 'Docker registry access'}</span>
           </div>
         </div>
 
         {setupRequired && !tokenVerified && (
           <p className="sub">
-            Enter the one-time setup token printed to the MobyGuard container logs to unlock initial administrator setup.
+            Paste the one-time setup token from the MobyGuard container log, for example with{' '}
+            <code>docker logs mobyguard</code>.
           </p>
         )}
 
         {setupRequired && tokenVerified && (
           <p className="sub">
-            Setup token verified. Create the primary Administrator account to get started.
+            Token accepted. Create the first admin account. It can sign in here and with docker login, and no other
+            admin can delete it.
           </p>
         )}
 
@@ -81,19 +79,17 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
 
         {setupRequired && !tokenVerified ? (
           <label className="field">
-            One-Time Setup Token
+            Setup token
             <input
               type="password"
               required
               autoFocus
               autoComplete="one-time-code"
+              spellCheck={false}
               value={setupToken}
               onChange={(e) => setSetupToken(e.target.value)}
-              placeholder="Paste token from container logs…"
             />
-            <span className="field-hint">
-              Printed to the MobyGuard container logs on first startup.
-            </span>
+            <span className="field-hint">MobyGuard prints it once, when it starts without any account.</span>
           </label>
         ) : (
           <>
@@ -104,9 +100,10 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
                 required
                 autoFocus
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
               />
             </label>
 
@@ -119,11 +116,10 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
                 autoComplete={setupRequired ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
               />
               {setupRequired && (
                 <span className="field-hint">
-                  Must be 8–64 characters with uppercase, lowercase, number, and symbol.
+                  8–64 characters with upper- and lowercase letters, a number and a symbol. No spaces.
                 </span>
               )}
             </label>
@@ -134,11 +130,11 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
           {loading ? (
             <span className="spin" />
           ) : setupRequired && !tokenVerified ? (
-            'Verify Setup Token'
+            'Verify token'
           ) : setupRequired ? (
-            'Complete Setup & Sign In'
+            'Create admin and sign in'
           ) : (
-            'Sign In'
+            'Sign in'
           )}
         </button>
       </form>

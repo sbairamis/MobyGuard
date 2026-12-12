@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
+import Access from '../components/Access'
+import Digest from '../components/Digest'
 import Icon from '../components/Icon'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
@@ -12,7 +14,7 @@ export default function RegistryPage({ user, notify }) {
   const [repoSearch, setRepoSearch] = useState('')
   // What the user picked. Until they pick, the first repository and its "latest" (or first) tag are shown.
   const [selection, setSelection] = useState({ repo: null, ref: null, platform: null })
-  // Set by Refresh Registry and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
+  // Set by Refresh and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
   const [refreshCatalog, setRefreshCatalog] = useState(false)
   const [refreshTagsOf, setRefreshTagsOf] = useState(null)
   const [confirm, confirmDialog] = useConfirm()
@@ -86,7 +88,7 @@ export default function RegistryPage({ user, notify }) {
     try {
       await api.post('/api/v1/Registry/garbage-collection/acknowledge', {})
       gcQuery.reload()
-      notify('Garbage collection marked as completed', 'ok')
+      notify('Garbage collection marked as done', 'ok')
     } catch (err) {
       notify(err.message, 'err')
     }
@@ -96,8 +98,8 @@ export default function RegistryPage({ user, notify }) {
     if (!selectedRepo) return
     const confirmed = await confirm({
       title: `Delete ${selectedRepo.name}:${reference}?`,
-      message: 'The image is deleted from the registry. On registry:3, every tag that points to the same sha256 digest is deleted with it.',
-      confirmLabel: 'Delete'
+      message: 'The image is deleted from the registry. On registry:3, every tag that points to the same digest is deleted with it.',
+      confirmLabel: 'Delete image'
     })
     if (!confirmed) return
     try {
@@ -121,19 +123,21 @@ export default function RegistryPage({ user, notify }) {
     }
   }
 
-  const filteredRepos = repos.filter((r) =>
-    r.name.toLowerCase().includes(repoSearch.trim().toLowerCase())
-  )
+  const query = repoSearch.trim().toLowerCase()
+  const filteredRepos = repos.filter((r) => r.name.toLowerCase().includes(query))
+  const pendingGc = gcStatus?.pendingDeletedManifestsCount || 0
+  const shownPulls = tagPulls[manifest?.reference]
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>Registry Images & Tags</h1>
+          <h1>Images</h1>
+          <p className="sub">Pick a repository and a tag to see its pull command, digest and layers.</p>
         </div>
         <button onClick={refreshRegistry} disabled={loadingRepos}>
           <Icon name="refresh" size={15} />
-          Refresh Registry
+          Refresh
         </button>
       </div>
 
@@ -141,26 +145,26 @@ export default function RegistryPage({ user, notify }) {
         <div className="card alert-card warn" role="alert">
           <div className="row between">
             <div>
-              <b className="warn-text">Upstream Docker Registry Notice</b>
+              <b>The registry did not answer</b>
               <p className="muted alert-text">{repoError}</p>
             </div>
-            <button className="sm" onClick={refreshRegistry}>Retry</button>
+            <button className="sm" onClick={refreshRegistry}>Try again</button>
           </div>
         </div>
       )}
 
-      {isAdmin && gcStatus?.pendingDeletedManifestsCount > 0 && (
-        <div className="card alert-card">
-          <div className="row between gap-12">
-            <div>
-              <b>Storage Garbage Collection Pending ({gcStatus.pendingDeletedManifestsCount} deleted manifest{gcStatus.pendingDeletedManifestsCount === 1 ? '' : 's'})</b>
+      {isAdmin && pendingGc > 0 && (
+        <div className="card alert-card info">
+          <div className="row between top gap-12">
+            <div className="grow">
+              <b>
+                {pendingGc} deleted {pendingGc === 1 ? 'image still uses' : 'images still use'} disk space
+              </b>
               <p className="muted alert-text">
-                Deleting tags unlinks manifest references in Docker Registry. Run garbage collection on the registry container to reclaim disk blocks.
-              </p>
-              <p className="muted alert-text">
-                Stop pushes first (stop the registry, or set it to read-only mode): blobs uploaded while GC runs can be
-                deleted. Do not add <code>--delete-untagged</code>: it removes unattached signatures and SBOMs, and on
-                registry:2 it also deletes the platform images of every multi-arch tag.
+                The registry frees the space only when its garbage collection runs. Stop pushes first (stop the
+                registry or make it read-only): blobs uploaded while it runs can be lost. Do not add{' '}
+                <code>--delete-untagged</code>: it removes signatures and SBOMs, and on registry:2 also the platform
+                images of every multi-platform tag.
               </p>
             </div>
             <div className="row">
@@ -169,49 +173,57 @@ export default function RegistryPage({ user, notify }) {
                   key={c.registry}
                   className="sm"
                   title={c.command}
-                  onClick={() => copyText(c.command, `${c.registry} GC command`)}
+                  onClick={() => copyText(c.command, `${c.registry} garbage collection command`)}
                 >
                   <Icon name="copy" size={13} /> Copy {c.registry} command
                 </button>
               ))}
-              {isAdmin && (
-                <button className="primary sm" onClick={handleAcknowledgeGc}>
-                  Mark GC Completed
-                </button>
-              )}
+              <button className="primary sm" onClick={handleAcknowledgeGc}>
+                Mark as done
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      <div className="registry-grid">
-        {/* Column 1: Repositories */}
-        <div className="card tight">
-          <div className="panel-head">
-            <div className="row between mb-8">
-              <h3 className="flush">Repositories ({filteredRepos.length})</h3>
+      <div className="explorer">
+        <section className="pane" aria-label="Repositories">
+          <div className="pane-head">
+            <div className="pane-title">
+              <h2>Repositories</h2>
+              <span className="count">
+                {query ? `${filteredRepos.length} of ${repos.length}` : repos.length}
+              </span>
             </div>
             <input
-              type="text"
+              type="search"
               aria-label="Filter repositories"
-              placeholder="Filter repositories…"
+              placeholder="Filter by name"
               value={repoSearch}
               onChange={(e) => setRepoSearch(e.target.value)}
               className="full-width"
             />
           </div>
 
-          <div className="scroll-list">
-            {loadingRepos ? (
+          <div className="pane-body">
+            {loadingRepos && !repos.length ? (
               <div className="empty"><span className="spin" /> Loading repositories…</div>
-            ) : filteredRepos.length === 0 ? (
-              <div className="empty">No repositories found.</div>
+            ) : !repos.length ? (
+              <div className="empty">
+                <b>No images yet</b>
+                <p>
+                  Push one with <code>docker push {host}/team/app:1.0</code> and it shows up here.
+                </p>
+              </div>
+            ) : !filteredRepos.length ? (
+              <div className="empty">No repository name contains “{repoSearch.trim()}”.</div>
             ) : (
               filteredRepos.map((repo) => (
                 <div
                   key={repo.name}
                   role="button"
                   tabIndex={0}
+                  aria-pressed={selectedRepo?.name === repo.name}
                   className={`list-item ${selectedRepo?.name === repo.name ? 'active' : ''}`}
                   onClick={() => selectRepository(repo)}
                   onKeyDown={(e) => {
@@ -221,66 +233,53 @@ export default function RegistryPage({ user, notify }) {
                     }
                   }}
                 >
-                  <div className="shrink">
-                    <div className="row gap-6">
-                      <Icon name="box" size={15} />
-                      <b className="repo-name">{repo.name}</b>
-                    </div>
-                    <div className="row gap-4 mt-4">
-                      {repo.canPull && <span className="badge info">pull</span>}
-                      {repo.canPush && <span className="badge ok">push</span>}
-                      {repo.canDelete && <span className="badge err">delete</span>}
-                      <span
-                        className="pull-count"
-                        aria-label={`${repo.pullCount} pulls`}
-                        title={`${repo.pullCount.toLocaleString()} pulls${repo.lastPulledAt ? `, last ${formatDate(repo.lastPulledAt)}` : ''}. ${PULL_COUNT_HINT}`}
-                      >
-                        <Icon name="download" size={12} /> {formatCount(repo.pullCount)}
-                      </span>
-                    </div>
-                  </div>
+                  <span className="item-name">{repo.name}</span>
+                  <span
+                    className="pull-count"
+                    aria-label={`${repo.pullCount} pulls`}
+                    title={`${repo.pullCount.toLocaleString()} pulls${repo.lastPulledAt ? `, last ${formatDate(repo.lastPulledAt)}` : ''}. ${PULL_COUNT_HINT}`}
+                  >
+                    <Icon name="download" size={12} /> {formatCount(repo.pullCount)}
+                  </span>
                 </div>
               ))
             )}
           </div>
-        </div>
+        </section>
 
-        {/* Column 2: Tags */}
-        <div className="card tight">
-          <div className="panel-head">
-            <h3 className="flush">
-              Tags {selectedRepo ? `(${tags.length})` : ''}
-            </h3>
-            <div className="muted panel-sub">
-              {selectedRepo ? selectedRepo.name : 'Select a repository'}
+        <section className="pane" aria-label="Tags">
+          <div className="pane-head">
+            <div className="pane-title">
+              <h2>Tags</h2>
+              {selectedRepo && !loadingTags && <span className="count">{tags.length}</span>}
             </div>
           </div>
 
-          <div className="scroll-list">
+          <div className="pane-body">
             {!selectedRepo ? (
-              <div className="empty">Select a repository to view its tags.</div>
+              <div className="empty">Pick a repository to see its tags.</div>
             ) : loadingTags ? (
               <div className="empty"><span className="spin" /> Loading tags…</div>
             ) : !tags.length ? (
-              <div className="empty">No tags in this repository.</div>
+              <div className="empty">This repository has no tagged images.</div>
             ) : (
               tags.map((tag) => (
                 <div
                   key={tag}
                   role="button"
                   tabIndex={0}
+                  aria-pressed={selectedRef === tag}
                   className={`list-item ${selectedRef === tag ? 'active' : ''}`}
                   onClick={() => selectTagOrDigest(tag)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault()
                       selectTagOrDigest(tag)
                     }
                   }}
                 >
                   <div className="row gap-6 shrink">
-                    <Icon name="tag" size={14} />
-                    <span className="mono tag-name">{tag}</span>
+                    <span className="item-name">{tag}</span>
                     {tagPulls[tag] && (
                       <span
                         className="pull-count"
@@ -291,7 +290,7 @@ export default function RegistryPage({ user, notify }) {
                       </span>
                     )}
                   </div>
-                  <div className="row gap-4" onClick={(e) => e.stopPropagation()}>
+                  <div className="item-actions" onClick={(e) => e.stopPropagation()}>
                     <button
                       className="ghost icon-btn sm"
                       aria-label={`Copy docker pull command for ${tag}`}
@@ -304,7 +303,7 @@ export default function RegistryPage({ user, notify }) {
                       <button
                         className="ghost danger icon-btn sm"
                         aria-label={`Delete tag ${tag}`}
-                        title="Delete tag manifest"
+                        title={`Delete ${tag}`}
                         onClick={() => handleDeleteManifest(tag)}
                       >
                         <Icon name="trash" size={13} />
@@ -315,205 +314,222 @@ export default function RegistryPage({ user, notify }) {
               ))
             )}
           </div>
-        </div>
+        </section>
 
-        {/* Column 3: Manifest & Layer Inspector */}
-        <div className="card">
-          {!selectedRef ? (
-            <div className="empty">
-              <Icon name="layers" size={28} />
-              <div>Select a tag to inspect its manifest, config blob, and filesystem layers.</div>
-            </div>
-          ) : loadingManifest ? (
-            <div className="empty"><span className="spin" /> Inspecting manifest…</div>
-          ) : !manifest ? (
-            <div className="empty">Could not load manifest details.</div>
-          ) : (
-            <div className="inspector">
-              <div className="row between top">
-                <div>
-                  <div className="row">
-                    <h2 className="flush">{manifest.repository}:{manifest.reference}</h2>
-                    <span className="badge accent">
-                      {manifest.isMultiArch ? 'Multi-Arch Index' : `${manifest.os || 'linux'}/${manifest.architecture || 'amd64'}`}
+        <section className="pane" aria-label="Image details">
+          <div className="pane-body inspect">
+            {!selectedRef ? (
+              <div className="empty">
+                <Icon name="layers" size={26} />
+                <p>Pick a tag to see its pull command, digest and layers.</p>
+              </div>
+            ) : loadingManifest ? (
+              <div className="empty"><span className="spin" /> Reading the image…</div>
+            ) : !manifest ? (
+              <div className="empty">
+                <b>The image could not be read</b>
+                <p>The registry did not return this tag. Refresh to load the repository again.</p>
+              </div>
+            ) : (
+              <div className="inspector">
+                <div className="inspector-title">
+                  <h2 className="image-ref">
+                    <span className="repo">{manifest.repository}:</span>{manifest.reference}
+                  </h2>
+                  <div className="row gap-6">
+                    <span className="badge">
+                      {manifest.isMultiArch
+                        ? `${manifest.platforms?.filter((p) => !p.isAttestation).length || 0} platforms`
+                        : `${manifest.os || 'linux'}/${manifest.architecture || 'amd64'}`}
                     </span>
                     <span className="badge">{formatBytes(manifest.totalSizeBytes)}</span>
                   </div>
-                  <div className="row mt-6">
-                    <code className="digest">{manifest.digest || '—'}</code>
-                    {manifest.digest && (
-                      <button className="ghost sm" onClick={() => copyText(manifest.digest, 'Digest')}>
-                        <Icon name="copy" size={12} /> Copy Digest
-                      </button>
-                    )}
-                  </div>
                 </div>
 
-                {selectedRepo?.canDelete && (
-                  <button className="danger sm" onClick={() => handleDeleteManifest(manifest.reference)}>
-                    <Icon name="trash" size={14} />
-                    Delete Manifest
+                <div className="code-bar">
+                  <code>
+                    <span className="prompt" aria-hidden="true">$</span>docker pull {host}/{manifest.repository}:{manifest.reference}
+                  </code>
+                  <button className="sm" onClick={() => copyText(`docker pull ${host}/${manifest.repository}:${manifest.reference}`, 'Pull command')}>
+                    <Icon name="copy" size={13} /> Copy
                   </button>
+                </div>
+
+                <dl className="facts">
+                  <div>
+                    <dt>Created</dt>
+                    <dd>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Not recorded'}</dd>
+                  </div>
+                  {tags.includes(manifest.reference) && (
+                    <div title={PULL_COUNT_HINT}>
+                      <dt>Pulls of this tag</dt>
+                      <dd>
+                        {(shownPulls?.pullCount || 0).toLocaleString()}
+                        {shownPulls && <div className="muted small">Last {formatDate(shownPulls.lastPulledAt)}</div>}
+                      </dd>
+                    </div>
+                  )}
+                  {manifest.layers?.length > 0 && (
+                    <div>
+                      <dt>Layers</dt>
+                      <dd>
+                        {manifest.layers.length} {manifest.layers.length === 1 ? 'layer' : 'layers'}
+                        <div className="muted small">{formatBytes(manifest.totalSizeBytes)} compressed</div>
+                      </dd>
+                    </div>
+                  )}
+                  {selectedRepo && (
+                    <div>
+                      <dt>Your access</dt>
+                      <dd>
+                        <Access pull={selectedRepo.canPull} push={selectedRepo.canPush} delete={selectedRepo.canDelete} />
+                      </dd>
+                    </div>
+                  )}
+                  <div className="wide">
+                    <dt>Digest</dt>
+                    <dd className="digest-row">
+                      <Digest value={manifest.digest} />
+                      {manifest.digest && (
+                        <button className="ghost icon-btn sm" aria-label="Copy digest" title="Copy digest" onClick={() => copyText(manifest.digest, 'Digest')}>
+                          <Icon name="copy" size={13} />
+                        </button>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="wide">
+                    <dt>Media type</dt>
+                    <dd className="mono small">{manifest.mediaType}</dd>
+                  </div>
+                </dl>
+
+                {manifest.isMultiArch && manifest.platforms?.length > 0 && (
+                  <div>
+                    <h3 className="section-title">Platforms</h3>
+                    <div className="table-wrap bordered">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Platform</th>
+                            <th>Digest</th>
+                            <th className="num">Size</th>
+                            <th><span className="visually-hidden">Show</span></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {manifest.platforms.map((p) => {
+                            const isSelected = manifest.selectedPlatformDigest === p.digest
+                            return (
+                              <tr key={p.digest} className={isSelected ? 'selected' : ''}>
+                                <td className="nowrap">
+                                  <span className="mono">
+                                    {p.os}/{p.architecture}{p.variant ? `/${p.variant}` : ''}
+                                  </span>
+                                  {p.isAttestation && <span className="muted"> (attestation)</span>}
+                                </td>
+                                <td><Digest value={p.digest} short /></td>
+                                <td className="num muted">{formatBytes(p.size)}</td>
+                                <td className="num">
+                                  <button
+                                    className="sm"
+                                    disabled={isSelected}
+                                    onClick={() => selectTagOrDigest(manifest.reference, p.digest)}
+                                  >
+                                    {isSelected ? 'Shown' : 'Show'}
+                                  </button>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 )}
-              </div>
 
-              {/* Pull Command Box */}
-              <div className="code-bar">
-                <code>
-                  docker pull {host}/{manifest.repository}:{manifest.reference}
-                </code>
-                <button className="ghost sm" onClick={() => copyText(`docker pull ${host}/${manifest.repository}:${manifest.reference}`, 'Pull command')}>
-                  <Icon name="copy" size={13} /> Copy
-                </button>
-              </div>
-
-              {/* Metadata Grid */}
-              <div className="meta-grid">
-                <div className="meta-card">
-                  <div className="meta-label">Media Type</div>
-                  <div className="mono meta-value break">{manifest.mediaType}</div>
-                </div>
-                <div className="meta-card">
-                  <div className="meta-label">Created</div>
-                  <div className="meta-value">{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
-                </div>
-                {tags.includes(manifest.reference) && (
-                  <div className="meta-card" title={PULL_COUNT_HINT}>
-                    <div className="meta-label">Pulls of this tag</div>
-                    <div className="meta-value">
-                      {(tagPulls[manifest.reference]?.pullCount || 0).toLocaleString()}
-                      {tagPulls[manifest.reference] && (
-                        <span className="muted"> · last {formatDate(tagPulls[manifest.reference].lastPulledAt)}</span>
+                {(manifest.entrypoint?.length > 0 || manifest.cmd?.length > 0 || manifest.exposedPorts?.length > 0) && (
+                  <div>
+                    <h3 className="section-title">How it starts</h3>
+                    <div className="config-grid">
+                      {manifest.entrypoint?.length > 0 && (
+                        <>
+                          <span>ENTRYPOINT</span>
+                          <code>{JSON.stringify(manifest.entrypoint)}</code>
+                        </>
+                      )}
+                      {manifest.cmd?.length > 0 && (
+                        <>
+                          <span>CMD</span>
+                          <code>{JSON.stringify(manifest.cmd)}</code>
+                        </>
+                      )}
+                      {manifest.exposedPorts?.length > 0 && (
+                        <>
+                          <span>EXPOSE</span>
+                          <div className="row gap-4">
+                            {manifest.exposedPorts.map((port) => (
+                              <code key={port}>{port}</code>
+                            ))}
+                          </div>
+                        </>
                       )}
                     </div>
                   </div>
                 )}
+
                 {manifest.layers?.length > 0 && (
-                  <div className="meta-card">
-                    <div className="meta-label">Layers</div>
-                    <div className="meta-value">{manifest.layers.length} filesystem blobs ({formatBytes(manifest.totalSizeBytes)})</div>
+                  <div>
+                    <h3 className="section-title">Layers</h3>
+                    <div className="table-wrap bordered">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th className="num">#</th>
+                            <th>Digest</th>
+                            <th>Share of the image</th>
+                            <th className="num">Size</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {manifest.layers.map((layer, idx) => {
+                            const pct = manifest.totalSizeBytes > 0
+                              ? Math.max(2, Math.round((layer.size / manifest.totalSizeBytes) * 100))
+                              : 0
+                            return (
+                              <tr key={`${layer.digest}-${idx}`}>
+                                <td className="num muted">{idx + 1}</td>
+                                <td><Digest value={layer.digest} short /></td>
+                                <td className="bar-cell">
+                                  <div className="bar" role="img" aria-label={`${pct}% of the image`}>
+                                    <i style={{ width: `${pct}%` }} />
+                                  </div>
+                                </td>
+                                <td className="num">{formatBytes(layer.size)}</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {selectedRepo?.canDelete && (
+                  <div className="danger-zone">
+                    <p>
+                      Deleting removes this image from the registry. On registry:3, every tag that points to the same
+                      digest goes with it.
+                    </p>
+                    <button className="danger sm" onClick={() => handleDeleteManifest(manifest.reference)}>
+                      <Icon name="trash" size={14} />
+                      Delete image
+                    </button>
                   </div>
                 )}
               </div>
-
-              {/* Multi-Arch Platforms Table */}
-              {manifest.isMultiArch && manifest.platforms?.length > 0 && (
-                <div>
-                  <h3>Supported CPU Architectures ({manifest.platforms.length})</h3>
-                  <div className="table-wrap bordered">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Platform</th>
-                          <th>Manifest Digest</th>
-                          <th className="num">Manifest Size</th>
-                          <th />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {manifest.platforms.map((p) => {
-                          const isSelected = manifest.selectedPlatformDigest === p.digest
-                          return (
-                            <tr key={p.digest}>
-                              <td>
-                                <span className={`badge ${p.isAttestation ? '' : isSelected ? 'ok' : 'info'}`}>
-                                  {p.os}/{p.architecture}{p.variant ? `/${p.variant}` : ''}
-                                  {p.isAttestation ? ' (attestation)' : ''}
-                                </span>
-                              </td>
-                              <td className="mono small">{p.digest}</td>
-                              <td className="num muted">{formatBytes(p.size)}</td>
-                              <td className="num">
-                                <button
-                                  className="sm"
-                                  disabled={isSelected}
-                                  onClick={() => selectTagOrDigest(manifest.reference, p.digest)}
-                                >
-                                  {isSelected ? 'Inspecting' : 'Inspect Platform'}
-                                </button>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* Config Runtime Details */}
-              {(manifest.entrypoint?.length > 0 || manifest.cmd?.length > 0 || manifest.exposedPorts?.length > 0) && (
-                <div>
-                  <h3>Container Config Blob Settings</h3>
-                  <div className="config-grid">
-                    {manifest.entrypoint?.length > 0 && (
-                      <>
-                        <span className="muted">ENTRYPOINT:</span>
-                        <code>{JSON.stringify(manifest.entrypoint)}</code>
-                      </>
-                    )}
-                    {manifest.cmd?.length > 0 && (
-                      <>
-                        <span className="muted">CMD:</span>
-                        <code>{JSON.stringify(manifest.cmd)}</code>
-                      </>
-                    )}
-                    {manifest.exposedPorts?.length > 0 && (
-                      <>
-                        <span className="muted">EXPOSE:</span>
-                        <div className="row gap-4">
-                          {manifest.exposedPorts.map((port) => (
-                            <span key={port} className="badge purple">{port}</span>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Layers Breakdown */}
-              {manifest.layers?.length > 0 && (
-                <div>
-                  <h3>Filesystem Layer Blobs ({manifest.layers.length})</h3>
-                  <div className="table-wrap bordered">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Blob Digest (sha256)</th>
-                          <th>Proportion</th>
-                          <th className="num">Compressed Size</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {manifest.layers.map((layer, idx) => {
-                          const pct = manifest.totalSizeBytes > 0
-                            ? Math.max(2, Math.round((layer.size / manifest.totalSizeBytes) * 100))
-                            : 0
-                          return (
-                            <tr key={`${layer.digest}-${idx}`}>
-                              <td className="muted">{idx + 1}</td>
-                              <td>
-                                <code className="code-sm">{layer.digest}</code>
-                              </td>
-                              <td className="bar-cell">
-                                <div className="bar">
-                                  <i style={{ width: `${pct}%` }} />
-                                </div>
-                              </td>
-                              <td className="num"><b>{formatBytes(layer.size)}</b></td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        </section>
       </div>
       {confirmDialog}
     </div>
