@@ -333,7 +333,7 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
                 RegistryUrl = "http://registry:5000"
             });
 
-            Assert.Throws<InvalidOperationException>(() => new RegistryTokenSigner(options));
+            Assert.Throws<InvalidOperationException>(() => new RegistryTokenSigner(options, TimeProvider.System));
         }
         finally
         {

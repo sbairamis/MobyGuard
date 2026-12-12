@@ -13,7 +13,6 @@ using MobyGuard.Global;
 using MobyGuard.HealthChecks;
 using MobyGuard.Helpers;
 using MobyGuard.Middleware;
-using MobyGuard.Pagination;
 using MobyGuard.Repos;
 using MobyGuard.Seeders;
 using MobyGuard.Services;
@@ -58,6 +57,7 @@ builder.Services.AddApiVersioning(options =>
 })
 .AddOpenApi();
 
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<RegistryTokenSigner>();
 
 builder.Services.AddHttpClient("DockerRegistry", client =>
@@ -88,6 +88,7 @@ builder.Services.AddSingleton<RetentionRunTracker>();
 builder.Services.AddSingleton<RetentionPolicySchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionPolicySchedulerService>());
 builder.Services.AddScoped<TokenRepository>();
+builder.Services.AddScoped<RegistryEventRepository>();
 builder.Services.AddScoped<UserRepository>();
 builder.Services.AddScoped<UserTypeRepository>();
 builder.Services.AddScoped<WebhookSubscriptionRepository>();
@@ -100,6 +101,8 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<SessionCacheService>();
 builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddScoped<CredentialVerifier>();
+builder.Services.AddSingleton<RegistryEventAuthenticator>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -154,6 +157,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddDbContext<DatabaseContext>(options => options.UseSqlite(connectionString));
 
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<UnexpectedErrorHandler>();
 
 var app = builder.Build();
 

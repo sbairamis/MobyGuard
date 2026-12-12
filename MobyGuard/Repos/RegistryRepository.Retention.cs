@@ -51,7 +51,7 @@ public partial class RegistryRepository
         bool truncated;
         try
         {
-            (tags, truncated) = await FetchAllTagsAsync(client, repoName);
+            (tags, truncated) = await RegistryProtocol.FetchAllTagsAsync(client, repoName);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
@@ -124,7 +124,7 @@ public partial class RegistryRepository
             var digest = response.Headers.TryGetValues("Docker-Content-Digest", out var digestValues)
                 ? digestValues.FirstOrDefault()
                 : null;
-            if (!IsValidDigest(digest))
+            if (!RegistryProtocol.IsValidDigest(digest))
             {
                 return (tag, null, "Registry did not return the manifest digest");
             }
@@ -172,7 +172,7 @@ public partial class RegistryRepository
                     && root.TryGetProperty("manifests", out var manifests)
                     && manifests.ValueKind == JsonValueKind.Array)
                 {
-                    var platform = SelectDefaultPlatform(ParsePlatforms(manifests));
+                    var platform = RegistryProtocol.SelectDefaultPlatform(RegistryProtocol.ParsePlatforms(manifests));
                     if (platform is null || string.IsNullOrWhiteSpace(platform.Digest))
                     {
                         return new ImageDate(null, null);
@@ -211,7 +211,7 @@ public partial class RegistryRepository
 
             using var configDoc = ParseJsonOrNull(await configResponse.Content.ReadAsByteArrayAsync(cancellationToken));
             return new ImageDate(
-                configDoc is not null && TryParseCreated(configDoc.RootElement, out var createdAt) ? createdAt : null,
+                configDoc is not null && RegistryProtocol.TryParseCreated(configDoc.RootElement, out var createdAt) ? createdAt : null,
                 null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -245,7 +245,7 @@ public partial class RegistryRepository
 
     private static void AddManifestAcceptHeaders(HttpRequestMessage request)
     {
-        foreach (var accept in ManifestAcceptHeaders)
+        foreach (var accept in RegistryProtocol.ManifestAcceptHeaders)
         {
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
         }

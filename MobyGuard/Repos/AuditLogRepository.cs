@@ -3,7 +3,6 @@ using MobyGuard.Classes;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.AuditLogDtos;
 using MobyGuard.Database.Models;
-using MobyGuard.Enumerators;
 using MobyGuard.Global;
 using MobyGuard.Pagination;
 
@@ -12,57 +11,39 @@ using static MobyGuard.Helpers.EnumsHelper;
 
 namespace MobyGuard.Repos;
 
-public class AuditLogRepository(DatabaseContext context, ILogger<AuditLogRepository> logger)
+public class AuditLogRepository(DatabaseContext context, TimeProvider timeProvider)
 {
     public Task<Result<AuditLogSearchFiltersDto>> GetSearchFilters()
     {
-        try
+        var filters = new AuditLogSearchFiltersDto
         {
-            var filters = new AuditLogSearchFiltersDto
+            SearchBy = EnumToDictionary<SearchBy>(),
+            ValuesStr = new AuditLogStringFiltersDto
             {
-                SearchBy = EnumToDictionary<SearchBy>(),
-                ValuesStr = new AuditLogStringFiltersDto
-                {
-                    Description = EnumToDictionary<Description>()
-                }
-            };
+                Description = EnumToDictionary<Description>()
+            }
+        };
 
-            return Task.FromResult(Result<AuditLogSearchFiltersDto>.Success(filters));
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while trying to fetch audit log search filters");
-
-            return Task.FromResult(Result<AuditLogSearchFiltersDto>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError));
-        }
+        return Task.FromResult(Result<AuditLogSearchFiltersDto>.Success(filters));
     }
 
     public async Task<Result<PagedResponse<List<AuditLog>>>> Search(LogsSearchRequestDto logsSearchRequestDto, PaginationFilter filter)
     {
-        try
-        {
-            var validFilter = new PaginationFilter(filter.PageNumber, filter.PageSize);
+        var validFilter = new PaginationFilter(filter.PageNumber, filter.PageSize);
 
-            var baseQuery = GenerateWhereClause(logsSearchRequestDto);
+        var baseQuery = GenerateWhereClause(logsSearchRequestDto);
 
-            var totalRecords = await baseQuery.CountAsync();
+        var totalRecords = await baseQuery.CountAsync();
 
-            var results = await baseQuery
-                .OrderByDescending(auditLog => auditLog.Id)
-                .Skip((validFilter.PageNumber - 1) * validFilter.PageSize)
-                .Take(validFilter.PageSize)
-                .ToListAsync();
+        var results = await baseQuery
+            .OrderByDescending(auditLog => auditLog.Id)
+            .Skip((validFilter.PageNumber - 1) * validFilter.PageSize)
+            .Take(validFilter.PageSize)
+            .ToListAsync();
 
-            var pagedResponse = PaginationHelper.CreatePagedResponse(results, validFilter, totalRecords);
+        var pagedResponse = PaginationHelper.CreatePagedResponse(results, validFilter, totalRecords);
 
-            return Result<PagedResponse<List<AuditLog>>>.Success(pagedResponse);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "An unexpected error occurred while trying to search audit logs on page {PageNumber}", filter.PageNumber);
-
-            return Result<PagedResponse<List<AuditLog>>>.Failure(RepositoryStatus.InternalServerError, ResponseMessages.InternalServerError);
-        }
+        return Result<PagedResponse<List<AuditLog>>>.Success(pagedResponse);
     }
 
     private IQueryable<AuditLog> GenerateWhereClause(LogsSearchRequestDto logsSearchRequestDto)
@@ -94,7 +75,7 @@ public class AuditLogRepository(DatabaseContext context, ILogger<AuditLogReposit
 
     public async Task<int> PurgeExpiredLogsAsync(CancellationToken cancellationToken = default)
     {
-        var retentionCutoff = DateTime.UtcNow.AddDays(-Variables.AuditLogRetentionDays);
+        var retentionCutoff = timeProvider.GetUtcNow().UtcDateTime.AddDays(-Variables.AuditLogRetentionDays);
 
         return await context.AuditLogs
             .Where(log => log.CreatedAt < retentionCutoff)

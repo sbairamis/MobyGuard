@@ -3,7 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MobyGuard.Repos;
 
-public partial class RegistryRepository
+public partial class RegistryEventRepository
 {
     /// <summary>
     /// How long one client's manifest requests for a repository are treated as one pull. A pull fetches the image
