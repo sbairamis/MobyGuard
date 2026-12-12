@@ -57,6 +57,7 @@ builder.Services.AddApiVersioning(options =>
 })
 .AddOpenApi();
 
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<RegistryTokenSigner>();
 
 builder.Services.AddHttpClient("DockerRegistry", client =>

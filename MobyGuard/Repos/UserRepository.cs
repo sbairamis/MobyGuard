@@ -24,7 +24,8 @@ public partial class UserRepository(
     SessionService sessionService,
     CredentialVerifier credentialVerifier,
     SetupTokenService setupTokenService,
-    AuditService audit)
+    AuditService audit,
+    TimeProvider timeProvider)
 {
     private const int RootAdminUserId = 1;
     private static readonly SemaphoreSlim UserMutationLock = new(1, 1);
@@ -128,7 +129,7 @@ public partial class UserRepository(
             }
 
             var salt = PasswordHasher.GenerateSalt();
-            var now = DateTime.UtcNow;
+            var now = timeProvider.GetUtcNow().UtcDateTime;
 
             var user = new User
             {
@@ -187,7 +188,7 @@ public partial class UserRepository(
 
         sessionService.ClearUserLoginRetries(user.Id, clientAddress);
 
-        user.LastLogin = DateTime.UtcNow;
+        user.LastLogin = timeProvider.GetUtcNow().UtcDateTime;
 
         audit.Record(
             AuditLogEnums.Description.Login_Succeeded,
@@ -315,8 +316,8 @@ public partial class UserRepository(
                 IsActive = true,
                 Description = description,
                 UserTypeId = userType.Id,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
+                CreatedAt = timeProvider.GetUtcNow().UtcDateTime,
+                UpdatedAt = timeProvider.GetUtcNow().UtcDateTime
             };
 
             await using var transaction = await context.Database.BeginTransactionAsync();
@@ -435,7 +436,7 @@ public partial class UserRepository(
             user.Description = description;
             user.UserTypeId = updateUserDto.UserTypeId;
             user.IsActive = updateUserDto.IsActive;
-            user.UpdatedAt = DateTime.UtcNow;
+            user.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
             if (changeDetails.Length > 0)
             {
@@ -578,7 +579,7 @@ public partial class UserRepository(
 
         user.Salt = salt;
         user.Password = PasswordHasher.Hash(newPassword, salt);
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         await context.SaveChangesAsync();
 
@@ -613,7 +614,7 @@ public partial class UserRepository(
         var authProperties = new AuthenticationProperties
         {
             IsPersistent = true,
-            ExpiresUtc = DateTimeOffset.UtcNow.Add(sessionExpiry),
+            ExpiresUtc = timeProvider.GetUtcNow().Add(sessionExpiry),
             AllowRefresh = true
         };
 

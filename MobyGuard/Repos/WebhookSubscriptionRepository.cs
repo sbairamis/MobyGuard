@@ -12,7 +12,8 @@ namespace MobyGuard.Repos;
 public class WebhookSubscriptionRepository(
     DatabaseContext context,
     OutboundWebhookDispatcher dispatcher,
-    AuditService audit)
+    AuditService audit,
+    TimeProvider timeProvider)
 {
     private static readonly string[] SupportedProviders =
     [
@@ -70,8 +71,8 @@ public class WebhookSubscriptionRepository(
             NotifyOnDelete = dto.NotifyOnDelete,
             NotifyOnRetention = dto.NotifyOnRetention,
             IsEnabled = dto.IsEnabled,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
+            CreatedAt = timeProvider.GetUtcNow().UtcDateTime,
+            UpdatedAt = timeProvider.GetUtcNow().UtcDateTime
         };
 
         context.WebhookSubscriptions.Add(entity);
@@ -137,7 +138,7 @@ public class WebhookSubscriptionRepository(
         entity.NotifyOnDelete = dto.NotifyOnDelete;
         entity.NotifyOnRetention = dto.NotifyOnRetention;
         entity.IsEnabled = dto.IsEnabled;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         if (changeDetails.Length > 0)
         {

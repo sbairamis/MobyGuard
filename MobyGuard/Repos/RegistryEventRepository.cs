@@ -19,7 +19,8 @@ public partial class RegistryEventRepository(
     IMemoryCache cache,
     RegistryRepository registry,
     OutboundWebhookQueue webhookQueue,
-    AuditService audit)
+    AuditService audit,
+    TimeProvider timeProvider)
 {
     public async Task<Result<RegistryWebhookResultDto>> ProcessEvents(
         RegistryEventEnvelopeDto? envelope,
@@ -153,7 +154,7 @@ public partial class RegistryEventRepository(
                     digest,
                     ev.Request?.Method,
                     $"{actorDisplay}|{AuditService.FormatIp(eventIp)}|{ev.Request?.UserAgent}",
-                    ev.Timestamp?.ToUniversalTime() ?? DateTime.UtcNow);
+                    ev.Timestamp?.ToUniversalTime() ?? timeProvider.GetUtcNow().UtcDateTime);
             }
 
             // Notify once per tagged push: a multi-platform `buildx --push` also pushes each platform manifest

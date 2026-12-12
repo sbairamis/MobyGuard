@@ -17,14 +17,16 @@ public sealed class RegistryTokenSigner : IDisposable
     private const string Base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
     private readonly RegistryTokenOptions _options;
+    private readonly TimeProvider _timeProvider;
     private readonly X509Certificate2 _certificate;
     private readonly ECDsa _privateKey;
     private readonly string _keyId;
     private readonly string _certBase64Der;
 
-    public RegistryTokenSigner(IOptions<RegistryTokenOptions> options)
+    public RegistryTokenSigner(IOptions<RegistryTokenOptions> options, TimeProvider timeProvider)
     {
         _options = options.Value;
+        _timeProvider = timeProvider;
 
         if (!File.Exists(_options.CertificatePath))
         {
@@ -66,7 +68,7 @@ public sealed class RegistryTokenSigner : IDisposable
             throw new ArgumentException($"Requested token service '{requestedService}' does not match configured service '{_options.Service}'.", nameof(requestedService));
         }
 
-        var issuedAt = DateTime.UtcNow;
+        var issuedAt = _timeProvider.GetUtcNow().UtcDateTime;
         var expiresInSeconds = _options.TokenExpiryMinutes * 60;
         var expiresAt = issuedAt.AddSeconds(expiresInSeconds);
         var audience = _options.Service;

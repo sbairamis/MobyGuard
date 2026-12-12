@@ -12,7 +12,8 @@ namespace MobyGuard.Repos;
 
 public class RepositoryPermissionRepository(
     DatabaseContext context,
-    AuditService audit)
+    AuditService audit,
+    TimeProvider timeProvider)
 {
     public async Task<Result<PagedResponse<List<RepositoryPermissionDto>>>> GetAllPaged(
         RepositoryPermissionQueryFilterDto filter)
@@ -147,7 +148,7 @@ public class RepositoryPermissionRepository(
             }
         }
 
-        var now = DateTime.UtcNow;
+        var now = timeProvider.GetUtcNow().UtcDateTime;
         var entity = new RepositoryPermission
         {
             UserId = user?.Id,
@@ -233,7 +234,7 @@ public class RepositoryPermissionRepository(
         entity.CanPull = dto.CanPull;
         entity.CanPush = dto.CanPush;
         entity.CanDelete = dto.CanDelete;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         audit.Record(
             AuditLogEnums.Description.Permission_Updated,

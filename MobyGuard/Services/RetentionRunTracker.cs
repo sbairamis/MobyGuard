@@ -8,7 +8,7 @@ namespace MobyGuard.Services;
 /// request. A run on a large registry used to outlast reverse-proxy timeouts: the browser showed an error while the
 /// server went on deleting. Runs are kept in memory for an hour after they finish; the audit log keeps the record.
 /// </summary>
-public sealed class RetentionRunTracker
+public sealed class RetentionRunTracker(TimeProvider timeProvider)
 {
     internal static readonly TimeSpan FinishedRunRetention = TimeSpan.FromHours(1);
 
@@ -17,7 +17,7 @@ public sealed class RetentionRunTracker
     public RetentionRun Start(int policyId, string policyName, bool dryRun, string startedBy)
     {
         Prune();
-        var run = new RetentionRun(policyId, policyName, dryRun, startedBy);
+        var run = new RetentionRun(policyId, policyName, dryRun, startedBy, timeProvider);
         _runs[run.Id] = run;
         return run;
     }
@@ -39,7 +39,7 @@ public sealed class RetentionRunTracker
 
     private void Prune()
     {
-        var cutoff = DateTime.UtcNow - FinishedRunRetention;
+        var cutoff = timeProvider.GetUtcNow().UtcDateTime - FinishedRunRetention;
         foreach (var (id, run) in _runs)
         {
             if (run.FinishedAt is { } finishedAt && finishedAt < cutoff)
@@ -50,7 +50,7 @@ public sealed class RetentionRunTracker
     }
 }
 
-public sealed class RetentionRun(int policyId, string policyName, bool dryRun, string startedBy)
+public sealed class RetentionRun(int policyId, string policyName, bool dryRun, string startedBy, TimeProvider timeProvider)
 {
     public const string StatusRunning = "Running";
     public const string StatusCompleted = "Completed";
@@ -65,7 +65,7 @@ public sealed class RetentionRun(int policyId, string policyName, bool dryRun, s
     private RetentionExecutionResultDto? _result;
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
-    public DateTime StartedAt { get; } = DateTime.UtcNow;
+    public DateTime StartedAt { get; } = timeProvider.GetUtcNow().UtcDateTime;
 
     public DateTime? FinishedAt
     {
@@ -93,7 +93,7 @@ public sealed class RetentionRun(int policyId, string policyName, bool dryRun, s
         {
             _result = result;
             _status = StatusCompleted;
-            _finishedAt = DateTime.UtcNow;
+            _finishedAt = timeProvider.GetUtcNow().UtcDateTime;
         }
     }
 
@@ -103,7 +103,7 @@ public sealed class RetentionRun(int policyId, string policyName, bool dryRun, s
         {
             _error = error;
             _status = StatusFailed;
-            _finishedAt = DateTime.UtcNow;
+            _finishedAt = timeProvider.GetUtcNow().UtcDateTime;
         }
     }
 

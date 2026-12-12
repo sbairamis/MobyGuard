@@ -12,7 +12,8 @@ namespace MobyGuard.Services;
 public class OutboundWebhookDispatcher(
     DatabaseContext context,
     IHttpClientFactory httpClientFactory,
-    ILogger<OutboundWebhookDispatcher> logger)
+    ILogger<OutboundWebhookDispatcher> logger,
+    TimeProvider timeProvider)
 {
     public const string ProviderSlack = "Slack";
     public const string ProviderDiscord = "Discord";
@@ -85,7 +86,7 @@ public class OutboundWebhookDispatcher(
         string repositoryScope,
         string eventType)
     {
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
         if (!WebhookUrlValidator.IsValidPublicWebhookUrl(subscription.TargetUrl, out _))
         {

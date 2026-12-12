@@ -20,7 +20,8 @@ public class RetentionPolicyRepository(
     RetentionRunGate runGate,
     RetentionRunTracker runTracker,
     IServiceScopeFactory scopeFactory,
-    ILogger<RetentionPolicyRepository> logger)
+    ILogger<RetentionPolicyRepository> logger,
+    TimeProvider timeProvider)
 {
     private const string ActionError = "Error";
 
@@ -73,8 +74,8 @@ public class RetentionPolicyRepository(
             ProtectedTagPatterns = normalizedProtected,
             IsEnabled = dto.IsEnabled,
             RunIntervalHours = dto.RunIntervalHours,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
+            CreatedAt = timeProvider.GetUtcNow().UtcDateTime,
+            UpdatedAt = timeProvider.GetUtcNow().UtcDateTime
         };
         entity.NextRunAt = ComputeNextRunAt(entity, entity.CreatedAt);
 
@@ -132,7 +133,7 @@ public class RetentionPolicyRepository(
         entity.ProtectedTagPatterns = normalizedProtected;
         entity.IsEnabled = dto.IsEnabled;
         entity.RunIntervalHours = dto.RunIntervalHours;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
         if (scheduleChanged)
         {
             entity.NextRunAt = ComputeNextRunAt(entity, entity.UpdatedAt);
@@ -327,7 +328,7 @@ public class RetentionPolicyRepository(
                 MatchedRepositoriesCount = matchingRepos.Count
             };
 
-            var nowUtc = DateTime.UtcNow;
+            var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
             var processedRepos = 0;
 
             foreach (var repo in matchingRepos)
@@ -562,7 +563,7 @@ public class RetentionPolicyRepository(
 
     public async Task<int> ExecuteDueScheduledPoliciesAsync()
     {
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
         // A scheduled policy without a NextRunAt (written by an older version) gets one interval from now
         // instead of running immediately.
@@ -610,7 +611,7 @@ public class RetentionPolicyRepository(
                 var policy = await context.RetentionPolicies.FindAsync(policyId);
                 if (policy is not null)
                 {
-                    policy.NextRunAt = DateTime.UtcNow.Add(ScheduledRunRetryDelay);
+                    policy.NextRunAt = timeProvider.GetUtcNow().UtcDateTime.Add(ScheduledRunRetryDelay);
                     await context.SaveChangesAsync();
                     logger.LogWarning(
                         "Scheduled retention policy '{Policy}' failed ({Status}); retrying at {NextRunAt:u}.",

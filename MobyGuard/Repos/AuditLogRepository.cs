@@ -11,7 +11,7 @@ using static MobyGuard.Helpers.EnumsHelper;
 
 namespace MobyGuard.Repos;
 
-public class AuditLogRepository(DatabaseContext context)
+public class AuditLogRepository(DatabaseContext context, TimeProvider timeProvider)
 {
     public Task<Result<AuditLogSearchFiltersDto>> GetSearchFilters()
     {
@@ -75,7 +75,7 @@ public class AuditLogRepository(DatabaseContext context)
 
     public async Task<int> PurgeExpiredLogsAsync(CancellationToken cancellationToken = default)
     {
-        var retentionCutoff = DateTime.UtcNow.AddDays(-Variables.AuditLogRetentionDays);
+        var retentionCutoff = timeProvider.GetUtcNow().UtcDateTime.AddDays(-Variables.AuditLogRetentionDays);
 
         return await context.AuditLogs
             .Where(log => log.CreatedAt < retentionCutoff)
