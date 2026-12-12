@@ -4,6 +4,8 @@ import FilterBar from '../components/FilterBar'
 import Digest from '../components/Digest'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
+import RepositoryPatternField, { PatternList } from '../components/RepositoryPatterns'
+import { parseRepositoryPatterns, repositoryPatternsProblem } from '../repositoryPatterns'
 import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
 
@@ -62,7 +64,7 @@ export default function RetentionPoliciesPage({ notify }) {
   const [editingPolicy, setEditingPolicy] = useState(null)
 
   const [name, setName] = useState('')
-  const [repositoryPattern, setRepositoryPattern] = useState('*')
+  const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [keepLastCount, setKeepLastCount] = useState('10')
   const [maxAgeDays, setMaxAgeDays] = useState('')
   const [protectedTagPatterns, setProtectedTagPatterns] = useState('latest,prod*,v*')
@@ -70,6 +72,9 @@ export default function RetentionPoliciesPage({ notify }) {
   const [isEnabled, setIsEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
   const [confirm, confirmDialog] = useConfirm()
+  const availableRepos = (useApiQuery(modalOpen ? '/api/v1/Registry/repositories' : null).data || [])
+    .map((r) => r.name)
+    .filter(Boolean)
 
   const [runningId, setRunningId] = useState(null)
   const [runProgress, setRunProgress] = useState(null)
@@ -141,7 +146,7 @@ export default function RetentionPoliciesPage({ notify }) {
   function openCreateModal() {
     setEditingPolicy(null)
     setName('')
-    setRepositoryPattern('*')
+    setRepositoryPatterns(['*'])
     setKeepLastCount('10')
     setMaxAgeDays('')
     setProtectedTagPatterns('latest,prod*,v*')
@@ -153,7 +158,7 @@ export default function RetentionPoliciesPage({ notify }) {
   function openEditModal(policy) {
     setEditingPolicy(policy)
     setName(policy.name)
-    setRepositoryPattern(policy.repositoryPattern)
+    setRepositoryPatterns(parseRepositoryPatterns(policy.repositoryPattern))
     setKeepLastCount(policy.keepLastCount != null ? String(policy.keepLastCount) : '')
     setMaxAgeDays(policy.maxAgeDays != null ? String(policy.maxAgeDays) : '')
     setProtectedTagPatterns(policy.protectedTagPatterns || '')
@@ -164,11 +169,16 @@ export default function RetentionPoliciesPage({ notify }) {
 
   async function handleSavePolicy(e) {
     e.preventDefault()
+    const problem = repositoryPatternsProblem(repositoryPatterns)
+    if (problem) {
+      notify(problem, 'err')
+      return
+    }
     setSaving(true)
     try {
       const payload = {
         name: name.trim(),
-        repositoryPattern: repositoryPattern.trim().toLowerCase(),
+        repositoryPattern: repositoryPatterns.join(','),
         keepLastCount: keepLastCount !== '' ? Number(keepLastCount) : null,
         maxAgeDays: maxAgeDays !== '' ? Number(maxAgeDays) : null,
         protectedTagPatterns: protectedTagPatterns.trim(),
@@ -295,7 +305,7 @@ export default function RetentionPoliciesPage({ notify }) {
                   <tr key={p.id}>
                     <td>
                       <div className="cell-title">{p.name}</div>
-                      <div className="cell-sub"><code className="code-sm">{p.repositoryPattern}</code></div>
+                      <div className="cell-sub"><PatternList patterns={parseRepositoryPatterns(p.repositoryPattern)} /></div>
                     </td>
                     <td>
                       <div>{describeRules(p)}</div>
@@ -393,20 +403,11 @@ export default function RetentionPoliciesPage({ notify }) {
             />
           </label>
 
-          <label className="field">
-            Repositories
-            <input
-              type="text"
-              required
-              spellCheck={false}
-              value={repositoryPattern}
-              onChange={(e) => setRepositoryPattern(e.target.value)}
-              placeholder="*, ci/*, or team-a/backend"
-            />
-            <span className="field-hint">
-              Use <code>*</code> for all repositories, <code>namespace/*</code> for a namespace, or an exact repository name.
-            </span>
-          </label>
+          <RepositoryPatternField
+            value={repositoryPatterns}
+            onChange={setRepositoryPatterns}
+            repositories={availableRepos}
+          />
 
           <div className="form-grid-2">
             <label className="field">
