@@ -276,8 +276,8 @@ export default function PermissionsPage({ user, notify }) {
                       <td className="muted mono">#{rule.id}</td>
                       <td>
                         {rule.isWildcardUser ? (
-                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                            <code style={{ fontSize: 13 }}>{rule.usernamePattern}</code>
+                          <div className="row gap-6">
+                            <code className="pattern-code">{rule.usernamePattern}</code>
                             <span className="badge warn">Wildcard User</span>
                           </div>
                         ) : (
@@ -285,10 +285,10 @@ export default function PermissionsPage({ user, notify }) {
                         )}
                       </td>
                       <td>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <div className="row gap-6">
                           {repoPatterns.map((pat) => (
-                            <span key={pat} className="row" style={{ gap: 4 }}>
-                              <code style={{ fontSize: 13 }}>{pat}</code>
+                            <span key={pat} className="row gap-4">
+                              <code className="pattern-code">{pat}</code>
                               {pat === '*' && (
                                 <span className="badge purple">Global + Catalog</span>
                               )}
@@ -300,7 +300,7 @@ export default function PermissionsPage({ user, notify }) {
                         </div>
                       </td>
                       <td>
-                        <div className="row" style={{ gap: 5 }}>
+                        <div className="row gap-5">
                           {rule.canPull && <span className="badge info">pull</span>}
                           {rule.canPush && <span className="badge ok">push</span>}
                           {rule.canDelete && <span className="badge err">delete</span>}
@@ -413,7 +413,7 @@ export default function PermissionsPage({ user, notify }) {
 
           <div className="field">
             Repositories / Patterns
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row gap-6">
               <input
                 type="text"
                 value={patternInput}
@@ -435,7 +435,7 @@ export default function PermissionsPage({ user, notify }) {
             </span>
 
             {formPatterns.length > 0 && (
-              <div className="chip-list" style={{ marginTop: 4 }}>
+              <div className="chip-list mt-4">
                 {formPatterns.map((pat) => (
                   <span key={pat} className="chip mono">
                     {pat}
@@ -452,8 +452,8 @@ export default function PermissionsPage({ user, notify }) {
             )}
 
             {availableRepos.length > 0 && (
-              <div style={{ marginTop: 4 }}>
-                <div className="field-hint" style={{ marginBottom: 4 }}>
+              <div className="mt-4">
+                <div className="field-hint mb-4">
                   Existing registry repositories (click to toggle):
                 </div>
                 <div className="repo-picker">
@@ -478,33 +478,30 @@ export default function PermissionsPage({ user, notify }) {
 
           <div className="field">
             Allowed Registry Actions
-            <div className="row" style={{ gap: 16, marginTop: 4 }}>
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+            <div className="row check-group">
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={formPull}
                   onChange={(e) => setFormPull(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Pull</b> <span className="muted">(read/download)</span>
               </label>
 
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={formPush}
                   onChange={(e) => setFormPush(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Push</b> <span className="muted">(upload tags/blobs)</span>
               </label>
 
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={formDelete}
                   onChange={(e) => setFormDelete(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Delete</b> <span className="muted">(remove manifests)</span>
               </label>

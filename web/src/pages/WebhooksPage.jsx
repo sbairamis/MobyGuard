@@ -213,7 +213,7 @@ export default function WebhooksPage({ notify }) {
                     </td>
                     <td><code>{sub.repositoryPattern}</code></td>
                     <td>
-                      <div className="row" style={{ gap: 5 }}>
+                      <div className="row gap-5">
                         {sub.notifyOnPush && <span className="badge ok">push</span>}
                         {sub.notifyOnDelete && <span className="badge err">delete</span>}
                         {sub.notifyOnRetention && <span className="badge info">retention</span>}
@@ -322,45 +322,41 @@ export default function WebhooksPage({ notify }) {
 
           <div className="field">
             Notification Triggers
-            <div className="row" style={{ gap: 16, marginTop: 4 }}>
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+            <div className="row check-group">
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={notifyOnPush}
                   onChange={(e) => setNotifyOnPush(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Image Push</b>
               </label>
 
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={notifyOnDelete}
                   onChange={(e) => setNotifyOnDelete(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Image Delete</b>
               </label>
 
-              <label className="row" style={{ gap: 6, cursor: 'pointer', color: 'var(--text)' }}>
+              <label className="row check-option">
                 <input
                   type="checkbox"
                   checked={notifyOnRetention}
                   onChange={(e) => setNotifyOnRetention(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
                 />
                 <b>Retention Policy Run</b>
               </label>
             </div>
           </div>
 
-          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+          <label className="row check-toggle">
             <input
               type="checkbox"
               checked={isEnabled}
               onChange={(e) => setIsEnabled(e.target.checked)}
-              style={{ width: 16, height: 16 }}
             />
             <span>Webhook is Enabled</span>
           </label>

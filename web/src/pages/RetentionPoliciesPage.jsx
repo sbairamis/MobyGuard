@@ -270,7 +270,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     <td><b>{p.name}</b></td>
                     <td><code>{p.repositoryPattern}</code></td>
                     <td>
-                      <div className="row" style={{ gap: 6 }}>
+                      <div className="row gap-6">
                         {p.keepLastCount != null && (
                           <span className="badge info">Keep last {p.keepLastCount} {p.keepLastCount === 1 ? 'image' : 'images'}</span>
                         )}
@@ -288,7 +288,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     </td>
                     <td>
                       {p.runIntervalHours ? (
-                        <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                        <div className="schedule-cell">
                         <span className="badge purple">
                           {p.runIntervalHours === 1
                             ? 'Hourly'
@@ -300,7 +300,7 @@ export default function RetentionPoliciesPage({ notify }) {
                                   ? 'Monthly'
                                   : `Every ${p.runIntervalHours}h`}
                         </span>
-                        <span className="muted" style={{ fontSize: 12 }}>
+                        <span className="muted small">
                           {p.isEnabled && p.nextRunAt ? `Next: ${formatDate(p.nextRunAt)}` : 'Paused while disabled'}
                         </span>
                         </div>
@@ -456,12 +456,11 @@ export default function RetentionPoliciesPage({ notify }) {
             </select>
           </label>
 
-          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+          <label className="row check-toggle">
             <input
               type="checkbox"
               checked={isEnabled}
               onChange={(e) => setIsEnabled(e.target.checked)}
-              style={{ width: 16, height: 16 }}
             />
             <span>Policy is Enabled</span>
           </label>
@@ -483,7 +482,7 @@ export default function RetentionPoliciesPage({ notify }) {
           onClose={() => setExecutionReport(null)}
           size="xl"
         >
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="row">
             <span className="badge info">Matched Repos: {executionReport.matchedRepositoriesCount}</span>
             <span className="badge info">Evaluated Tags: {executionReport.evaluatedTagsCount}</span>
             <span className="badge ok">Protected Tags: {executionReport.protectedTagsCount}</span>
@@ -508,14 +507,14 @@ export default function RetentionPoliciesPage({ notify }) {
           </div>
 
           {executionReport.skippedRepositoriesCount > 0 && (
-            <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+            <p className="muted note">
               Some tags could not be read from the registry. Those repositories were left untouched, because deleting
               without a complete picture could remove protected or recent tags that share an image. Run the policy
               again once the registry is healthy.
             </p>
           )}
 
-          <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
+          <div className="table-wrap bordered report-table">
             <table>
               <thead>
                 <tr>
@@ -550,7 +549,7 @@ export default function RetentionPoliciesPage({ notify }) {
                           {item.action}
                         </span>
                       </td>
-                      <td className="muted" style={{ fontSize: 12 }}>{item.reason}</td>
+                      <td className="muted small">{item.reason}</td>
                     </tr>
                   ))
                 )}

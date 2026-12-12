@@ -349,13 +349,12 @@ export default function UsersPage({ user: currentUser, notify }) {
               )}
 
               {modalMode === 'edit' && (
-                <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <label className="row check-toggle">
                   <input
                     type="checkbox"
                     checked={isActive}
                     disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
                     onChange={(e) => setIsActive(e.target.checked)}
-                    style={{ width: 16, height: 16 }}
                   />
                   <span>Account is Active (allowed to authenticate)</span>
                 </label>

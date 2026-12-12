@@ -139,10 +139,10 @@ export default function RegistryPage({ user, notify }) {
 
       {repoError && (
         <div className="card alert-card warn" role="alert">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="row between">
             <div>
-              <b style={{ color: 'var(--warn)' }}>Upstream Docker Registry Notice</b>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>{repoError}</p>
+              <b className="warn-text">Upstream Docker Registry Notice</b>
+              <p className="muted alert-text">{repoError}</p>
             </div>
             <button className="sm" onClick={refreshRegistry}>Retry</button>
           </div>
@@ -151,19 +151,19 @@ export default function RegistryPage({ user, notify }) {
 
       {isAdmin && gcStatus?.pendingDeletedManifestsCount > 0 && (
         <div className="card alert-card">
-          <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div className="row between gap-12">
             <div>
               <b>Storage Garbage Collection Pending ({gcStatus.pendingDeletedManifestsCount} deleted manifest{gcStatus.pendingDeletedManifestsCount === 1 ? '' : 's'})</b>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+              <p className="muted alert-text">
                 Deleting tags unlinks manifest references in Docker Registry. Run garbage collection on the registry container to reclaim disk blocks.
               </p>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+              <p className="muted alert-text">
                 Stop pushes first (stop the registry, or set it to read-only mode): blobs uploaded while GC runs can be
                 deleted. Do not add <code>--delete-untagged</code>: it removes unattached signatures and SBOMs, and on
                 registry:2 it also deletes the platform images of every multi-arch tag.
               </p>
             </div>
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row">
               {(gcStatus.commands?.length ? gcStatus.commands : [{ registry: 'GC', command: gcStatus.recommendedCommand }]).map((c) => (
                 <button
                   key={c.registry}
@@ -188,8 +188,8 @@ export default function RegistryPage({ user, notify }) {
         {/* Column 1: Repositories */}
         <div className="card tight">
           <div className="panel-head">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <h3 style={{ margin: 0 }}>Repositories ({filteredRepos.length})</h3>
+            <div className="row between mb-8">
+              <h3 className="flush">Repositories ({filteredRepos.length})</h3>
             </div>
             <input
               type="text"
@@ -197,7 +197,7 @@ export default function RegistryPage({ user, notify }) {
               placeholder="Filter repositories…"
               value={repoSearch}
               onChange={(e) => setRepoSearch(e.target.value)}
-              style={{ width: '100%' }}
+              className="full-width"
             />
           </div>
 
@@ -221,12 +221,12 @@ export default function RegistryPage({ user, notify }) {
                     }
                   }}
                 >
-                  <div style={{ minWidth: 0 }}>
-                    <div className="row" style={{ gap: 6 }}>
+                  <div className="shrink">
+                    <div className="row gap-6">
                       <Icon name="box" size={15} />
-                      <b style={{ fontSize: 13.5, wordBreak: 'break-all' }}>{repo.name}</b>
+                      <b className="repo-name">{repo.name}</b>
                     </div>
-                    <div className="row" style={{ gap: 4, marginTop: 4 }}>
+                    <div className="row gap-4 mt-4">
                       {repo.canPull && <span className="badge info">pull</span>}
                       {repo.canPush && <span className="badge ok">push</span>}
                       {repo.canDelete && <span className="badge err">delete</span>}
@@ -248,10 +248,10 @@ export default function RegistryPage({ user, notify }) {
         {/* Column 2: Tags */}
         <div className="card tight">
           <div className="panel-head">
-            <h3 style={{ margin: 0 }}>
+            <h3 className="flush">
               Tags {selectedRepo ? `(${tags.length})` : ''}
             </h3>
-            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+            <div className="muted panel-sub">
               {selectedRepo ? selectedRepo.name : 'Select a repository'}
             </div>
           </div>
@@ -278,9 +278,9 @@ export default function RegistryPage({ user, notify }) {
                     }
                   }}
                 >
-                  <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                  <div className="row gap-6 shrink">
                     <Icon name="tag" size={14} />
-                    <span className="mono" style={{ fontWeight: 600 }}>{tag}</span>
+                    <span className="mono tag-name">{tag}</span>
                     {tagPulls[tag] && (
                       <span
                         className="pull-count"
@@ -291,7 +291,7 @@ export default function RegistryPage({ user, notify }) {
                       </span>
                     )}
                   </div>
-                  <div className="row" style={{ gap: 4 }} onClick={(e) => e.stopPropagation()}>
+                  <div className="row gap-4" onClick={(e) => e.stopPropagation()}>
                     <button
                       className="ghost icon-btn sm"
                       aria-label={`Copy docker pull command for ${tag}`}
@@ -329,18 +329,18 @@ export default function RegistryPage({ user, notify }) {
           ) : !manifest ? (
             <div className="empty">Could not load manifest details.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div className="inspector">
+              <div className="row between top">
                 <div>
-                  <div className="row" style={{ gap: 8 }}>
-                    <h2 style={{ margin: 0 }}>{manifest.repository}:{manifest.reference}</h2>
+                  <div className="row">
+                    <h2 className="flush">{manifest.repository}:{manifest.reference}</h2>
                     <span className="badge accent">
                       {manifest.isMultiArch ? 'Multi-Arch Index' : `${manifest.os || 'linux'}/${manifest.architecture || 'amd64'}`}
                     </span>
                     <span className="badge">{formatBytes(manifest.totalSizeBytes)}</span>
                   </div>
-                  <div className="row" style={{ gap: 8, marginTop: 6 }}>
-                    <code style={{ fontSize: 11.5, wordBreak: 'break-all' }}>{manifest.digest || '—'}</code>
+                  <div className="row mt-6">
+                    <code className="digest">{manifest.digest || '—'}</code>
                     {manifest.digest && (
                       <button className="ghost sm" onClick={() => copyText(manifest.digest, 'Digest')}>
                         <Icon name="copy" size={12} /> Copy Digest
@@ -359,7 +359,7 @@ export default function RegistryPage({ user, notify }) {
 
               {/* Pull Command Box */}
               <div className="code-bar">
-                <code style={{ border: 0, background: 'none' }}>
+                <code>
                   docker pull {host}/{manifest.repository}:{manifest.reference}
                 </code>
                 <button className="ghost sm" onClick={() => copyText(`docker pull ${host}/${manifest.repository}:${manifest.reference}`, 'Pull command')}>
@@ -371,16 +371,16 @@ export default function RegistryPage({ user, notify }) {
               <div className="meta-grid">
                 <div className="meta-card">
                   <div className="meta-label">Media Type</div>
-                  <div className="mono" style={{ fontSize: 12, marginTop: 3, wordBreak: 'break-all' }}>{manifest.mediaType}</div>
+                  <div className="mono meta-value break">{manifest.mediaType}</div>
                 </div>
                 <div className="meta-card">
                   <div className="meta-label">Created</div>
-                  <div style={{ fontSize: 13, marginTop: 3 }}>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
+                  <div className="meta-value">{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
                 </div>
                 {tags.includes(manifest.reference) && (
                   <div className="meta-card" title={PULL_COUNT_HINT}>
                     <div className="meta-label">Pulls of this tag</div>
-                    <div style={{ fontSize: 13, marginTop: 3 }}>
+                    <div className="meta-value">
                       {(tagPulls[manifest.reference]?.pullCount || 0).toLocaleString()}
                       {tagPulls[manifest.reference] && (
                         <span className="muted"> · last {formatDate(tagPulls[manifest.reference].lastPulledAt)}</span>
@@ -391,7 +391,7 @@ export default function RegistryPage({ user, notify }) {
                 {manifest.layers?.length > 0 && (
                   <div className="meta-card">
                     <div className="meta-label">Layers</div>
-                    <div style={{ fontSize: 13, marginTop: 3 }}>{manifest.layers.length} filesystem blobs ({formatBytes(manifest.totalSizeBytes)})</div>
+                    <div className="meta-value">{manifest.layers.length} filesystem blobs ({formatBytes(manifest.totalSizeBytes)})</div>
                   </div>
                 )}
               </div>
@@ -400,7 +400,7 @@ export default function RegistryPage({ user, notify }) {
               {manifest.isMultiArch && manifest.platforms?.length > 0 && (
                 <div>
                   <h3>Supported CPU Architectures ({manifest.platforms.length})</h3>
-                  <div className="table-wrap" style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
+                  <div className="table-wrap bordered">
                     <table>
                       <thead>
                         <tr>
@@ -421,7 +421,7 @@ export default function RegistryPage({ user, notify }) {
                                   {p.isAttestation ? ' (attestation)' : ''}
                                 </span>
                               </td>
-                              <td className="mono" style={{ fontSize: 12 }}>{p.digest}</td>
+                              <td className="mono small">{p.digest}</td>
                               <td className="num muted">{formatBytes(p.size)}</td>
                               <td className="num">
                                 <button
@@ -445,7 +445,7 @@ export default function RegistryPage({ user, notify }) {
               {(manifest.entrypoint?.length > 0 || manifest.cmd?.length > 0 || manifest.exposedPorts?.length > 0) && (
                 <div>
                   <h3>Container Config Blob Settings</h3>
-                  <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', rowGap: 6, fontSize: 13, background: 'var(--bg2)', padding: 12, borderRadius: 'var(--r-sm)', border: '1px solid var(--border)' }}>
+                  <div className="config-grid">
                     {manifest.entrypoint?.length > 0 && (
                       <>
                         <span className="muted">ENTRYPOINT:</span>
@@ -461,7 +461,7 @@ export default function RegistryPage({ user, notify }) {
                     {manifest.exposedPorts?.length > 0 && (
                       <>
                         <span className="muted">EXPOSE:</span>
-                        <div className="row" style={{ gap: 4 }}>
+                        <div className="row gap-4">
                           {manifest.exposedPorts.map((port) => (
                             <span key={port} className="badge purple">{port}</span>
                           ))}
@@ -476,7 +476,7 @@ export default function RegistryPage({ user, notify }) {
               {manifest.layers?.length > 0 && (
                 <div>
                   <h3>Filesystem Layer Blobs ({manifest.layers.length})</h3>
-                  <div className="table-wrap" style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-sm)' }}>
+                  <div className="table-wrap bordered">
                     <table>
                       <thead>
                         <tr>
@@ -495,9 +495,9 @@ export default function RegistryPage({ user, notify }) {
                             <tr key={`${layer.digest}-${idx}`}>
                               <td className="muted">{idx + 1}</td>
                               <td>
-                                <code style={{ fontSize: 11.5 }}>{layer.digest}</code>
+                                <code className="code-sm">{layer.digest}</code>
                               </td>
-                              <td style={{ width: 140 }}>
+                              <td className="bar-cell">
                                 <div className="bar">
                                   <i style={{ width: `${pct}%` }} />
                                 </div>

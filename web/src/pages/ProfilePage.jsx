@@ -51,8 +51,8 @@ export default function ProfilePage({ notify }) {
         </button>
       </div>
 
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 640 }}>
-        <h2 style={{ margin: 0 }}>Account Details</h2>
+      <div className="card profile-card">
+        <h2 className="flush">Account Details</h2>
         {loadingProfile ? (
           <div className="empty"><span className="spin" /></div>
         ) : (
@@ -83,7 +83,7 @@ export default function ProfilePage({ notify }) {
           onClose={() => setShowPasswordModal(false)}
           onSubmit={handleChangePassword}
         >
-          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          <p className="muted note">
             Your password is used for both this web dashboard and <code>docker login</code>.
           </p>
 
