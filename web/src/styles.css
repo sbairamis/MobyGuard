@@ -137,7 +137,7 @@ aside nav a.active svg { color: var(--accent-text); }
 .who span { font-size: 12px; color: var(--dim); }
 
 main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; position: relative; }
-.page { flex: 1; width: 100%; padding: 28px 32px 32px; max-width: 1480px; margin: 0 auto; }
+.page { flex: 1; width: 100%; padding: 28px 32px 32px; }
 .app-footer {
   margin-top: auto; padding: 10px 32px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
@@ -177,7 +177,7 @@ main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; po
 .form-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 
 /* Facts about one thing, as label / value pairs. */
-.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 24px; margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px 24px; margin: 0; }
 .facts div { min-width: 0; }
 .facts .wide { grid-column: 1 / -1; }
 .digest-row { display: flex; align-items: flex-start; gap: 6px; }
@@ -266,7 +266,7 @@ td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align:
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: color-mix(in srgb, var(--hover) 50%, transparent); }
 tr.selected td { background: var(--accent-soft); }
-td.num, th.num { text-align: right; white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; width: 1%; }
 td.nowrap { white-space: nowrap; }
 .actions { display: inline-flex; gap: 4px; justify-content: flex-end; align-items: center; }
 .cell-title { font-weight: 650; }
@@ -474,7 +474,7 @@ code.code-sm { font-size: 12px; }
 .schedule-cell { display: grid; gap: 2px; }
 .schedule-cell .cell-sub { white-space: nowrap; }
 .inline-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.profile-card { display: flex; flex-direction: column; gap: 16px; max-width: 680px; }
+.profile-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 16px; align-items: start; }
 .brand.compact { padding: 0; }
 .brand-logo.lg { width: 40px; height: 40px; border-radius: var(--r-md); }
 .brand-logo.sm { width: 26px; height: 26px; }
