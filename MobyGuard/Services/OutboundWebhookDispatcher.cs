@@ -314,12 +314,18 @@ public class OutboundWebhookDispatcher(
             return true;
         }
 
-        if (string.Equals(subscriptionPattern, repositoryOrPattern, StringComparison.OrdinalIgnoreCase))
+        // Registry events name one repository; a retention run names its policy's patterns, which can be a list.
+        // The channel hears about the event when it covers any of them.
+        foreach (var scope in RepositoryPatterns.SplitPatterns(repositoryOrPattern))
         {
-            return true;
+            if (string.Equals(subscriptionPattern, scope, StringComparison.OrdinalIgnoreCase)
+                || RepositoryPatterns.PatternMatchesRepository(subscriptionPattern, scope))
+            {
+                return true;
+            }
         }
 
-        return RepositoryPatterns.PatternMatchesRepository(subscriptionPattern, repositoryOrPattern);
+        return false;
     }
 
     private static (string Title, string Summary, string EventLabel) FormatEventMessage(

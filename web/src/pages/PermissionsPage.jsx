@@ -3,6 +3,8 @@ import { api, formatDate } from '../api'
 import FilterBar from '../components/FilterBar'
 import Access from '../components/Access'
 import Icon from '../components/Icon'
+import RepositoryPatternField, { PatternList } from '../components/RepositoryPatterns'
+import { repositoryPatternsProblem } from '../repositoryPatterns'
 import Modal from '../components/Modal'
 import Pagination from '../components/Pagination'
 import { useApiQuery } from '../hooks/useApiQuery'
@@ -41,7 +43,6 @@ export default function PermissionsPage({ user, notify }) {
   const [formUserId, setFormUserId] = useState('')
   const [formUsernamePattern, setFormUsernamePattern] = useState('')
   const [formPatterns, setFormPatterns] = useState([])
-  const [patternInput, setPatternInput] = useState('')
   const [formPull, setFormPull] = useState(true)
   const [formPush, setFormPush] = useState(false)
   const [formDelete, setFormDelete] = useState(false)
@@ -81,7 +82,6 @@ export default function PermissionsPage({ user, notify }) {
     setFormUserId(usersList[0]?.id ? String(usersList[0].id) : '')
     setFormUsernamePattern('')
     setFormPatterns([])
-    setPatternInput('')
     setFormPull(true)
     setFormPush(false)
     setFormDelete(false)
@@ -94,64 +94,18 @@ export default function PermissionsPage({ user, notify }) {
     setFormUserId(rule.userId ? String(rule.userId) : '')
     setFormUsernamePattern(rule.usernamePattern || '')
     setFormPatterns(parsePatterns(rule))
-    setPatternInput('')
     setFormPull(rule.canPull)
     setFormPush(rule.canPush)
     setFormDelete(rule.canDelete)
     setModalOpen(true)
   }
 
-  function addPatternsFromText(rawText) {
-    const items = String(rawText || '')
-      .split(/[,;\n\r]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-
-    if (items.length === 0) return
-
-    setFormPatterns((prev) => {
-      const next = [...prev]
-      for (const item of items) {
-        if (!next.includes(item)) {
-          next.push(item)
-        }
-      }
-      return next
-    })
-  }
-
-  function handleCommitInput() {
-    if (!patternInput.trim()) return
-    addPatternsFromText(patternInput)
-    setPatternInput('')
-  }
-
-  function toggleCatalogRepo(repoName) {
-    const normalized = repoName.trim().toLowerCase()
-    setFormPatterns((prev) =>
-      prev.includes(normalized)
-        ? prev.filter((p) => p !== normalized)
-        : [...prev, normalized]
-    )
-  }
-
-  function removePattern(target) {
-    setFormPatterns((prev) => prev.filter((p) => p !== target))
-  }
-
   async function handleSaveRule(e) {
     e.preventDefault()
 
-    // Merge any un-committed text currently typed in the repository input box
-    const pendingItems = patternInput
-      .split(/[,;\n\r]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-
-    const mergedPatterns = Array.from(new Set([...formPatterns, ...pendingItems]))
-
-    if (mergedPatterns.length === 0) {
-      notify('Add at least one repository or pattern.', 'err')
+    const problem = repositoryPatternsProblem(formPatterns)
+    if (problem) {
+      notify(problem, 'err')
       return
     }
 
@@ -159,7 +113,7 @@ export default function PermissionsPage({ user, notify }) {
     try {
       if (editingRule) {
         await api.put(`/api/v1/RepositoryPermission/${editingRule.id}`, {
-          repositoryPatterns: mergedPatterns,
+          repositoryPatterns: formPatterns,
           canPull: formPull,
           canPush: formPush,
           canDelete: formDelete
@@ -167,7 +121,7 @@ export default function PermissionsPage({ user, notify }) {
         notify('Access policy saved', 'ok')
       } else {
         const payload = {
-          repositoryPatterns: mergedPatterns,
+          repositoryPatterns: formPatterns,
           canPull: formPull,
           canPush: formPush,
           canDelete: formDelete
@@ -297,14 +251,7 @@ export default function PermissionsPage({ user, notify }) {
                         </td>
                       )}
                       <td>
-                        <div className="row gap-6">
-                          {repoPatterns.map((pat) => (
-                            <code key={pat} className="pattern-code" title={pat === '*' ? 'Every repository' : pat.endsWith('/*') ? `Every repository in ${pat.slice(0, -2)}` : undefined}>
-                              {pat}
-                            </code>
-                          ))}
-                          {repoPatterns.includes('*') && <span className="muted small">every repository</span>}
-                        </div>
+                        <PatternList patterns={repoPatterns} />
                       </td>
                       <td>
                         <Access pull={rule.canPull} push={rule.canPush} delete={rule.canDelete} />
@@ -416,72 +363,7 @@ export default function PermissionsPage({ user, notify }) {
             </div>
           )}
 
-          <div className="field">
-            Repositories
-            <div className="input-with-button">
-              <input
-                type="text"
-                value={patternInput}
-                onChange={(e) => setPatternInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ',') {
-                    e.preventDefault()
-                    handleCommitInput()
-                  }
-                }}
-                spellCheck={false}
-                aria-label="Repository or pattern to add"
-                placeholder="team-a/api, team-a/*, or *"
-              />
-              <button type="button" onClick={handleCommitInput}>
-                <Icon name="plus" size={14} /> Add
-              </button>
-            </div>
-            <span className="field-hint">
-              Press Enter or type a comma to add each one. Use <code>namespace/*</code> for a whole namespace, or <code>*</code> for every repository.
-            </span>
-
-            {formPatterns.length > 0 && (
-              <div className="chip-list mt-4">
-                {formPatterns.map((pat) => (
-                  <span key={pat} className="chip mono">
-                    {pat}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${pat}`}
-                      onClick={() => removePattern(pat)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {availableRepos.length > 0 && (
-              <div className="mt-4">
-                <div className="field-hint mb-4">
-                  Repositories in the registry: select to add or remove
-                </div>
-                <div className="repo-picker">
-                  {availableRepos.map((repo) => {
-                    const selected = formPatterns.includes(repo.toLowerCase())
-                    return (
-                      <button
-                        key={repo}
-                        type="button"
-                        className={`repo-option${selected ? ' selected' : ''}`}
-                        onClick={() => toggleCatalogRepo(repo)}
-                        aria-pressed={selected}
-                      >
-                        {repo}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          <RepositoryPatternField value={formPatterns} onChange={setFormPatterns} repositories={availableRepos} />
 
           <div className="field">
             Allowed actions
