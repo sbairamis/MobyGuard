@@ -1,115 +1,92 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Icon from '../components/Icon'
+import { useApiQuery } from '../hooks/useApiQuery'
 
 export default function RegistryPage({ user, notify }) {
-  const [repos, setRepos] = useState([])
+  const isAdmin = user?.userType === 'Admin'
+  const host = window.location.host || 'registry.yourcompany.com'
+  const notifyError = (err) => notify(err.message, 'err')
+
   const [repoSearch, setRepoSearch] = useState('')
-  const [selectedRepo, setSelectedRepo] = useState(null)
+  // What the user picked. Until they pick, the first repository and its "latest" (or first) tag are shown.
+  const [selection, setSelection] = useState({ repo: null, ref: null, platform: null })
+  // Set by Refresh Registry and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
+  const [refreshCatalog, setRefreshCatalog] = useState(false)
+  const [refreshTagsOf, setRefreshTagsOf] = useState(null)
 
-  const [tagsData, setTagsData] = useState(null)
-  const [selectedRef, setSelectedRef] = useState(null)
-  const [manifest, setManifest] = useState(null)
-  const [gcStatus, setGcStatus] = useState(null)
+  // Every answer is matched to what was asked for: on a slow registry, an earlier repository's tags or an earlier
+  // tag's manifest can arrive after the one clicked since, and must not show (or offer to delete the wrong
+  // repository's tags) under the selected repository's name.
+  const reposQuery = useApiQuery(`/api/v1/Registry/repositories${refreshCatalog ? '?refresh=true' : ''}`)
+  const repos = (reposQuery.data ?? reposQuery.previousData) || []
+  const loadingRepos = reposQuery.loading
+  const repoError = reposQuery.error?.message || ''
 
-  const [loadingRepos, setLoadingRepos] = useState(true)
-  const [loadingTags, setLoadingTags] = useState(false)
-  const [loadingManifest, setLoadingManifest] = useState(false)
-  const [repoError, setRepoError] = useState('')
+  const selectedRepo = repos.find((r) => r.name === selection.repo) ?? repos[0] ?? null
 
-  // Only the latest request may update the page. On a slow registry an earlier repository's tags or an earlier
-  // tag's manifest can arrive after the one clicked since, and would otherwise show (and offer to delete) the
-  // wrong repository's tags under the selected repository's name.
-  const tagsRequest = useRef(0)
-  const manifestRequest = useRef(0)
-
+  const tagsQuery = useApiQuery(
+    selectedRepo
+      ? `/api/v1/Registry/tags?repositoryName=${encodeURIComponent(selectedRepo.name)}` +
+          (refreshTagsOf === selectedRepo.name ? '&refresh=true' : '')
+      : null,
+    { onError: notifyError }
+  )
+  const tagsData = tagsQuery.data
+  const loadingTags = tagsQuery.loading
+  const tags = tagsData?.tags || []
   const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
 
-  const host = window.location.host || 'registry.yourcompany.com'
-  const isAdmin = user?.userType === 'Admin'
+  const pickedRef = selection.repo === selectedRepo?.name ? selection.ref : null
+  const selectedRef = pickedRef ?? (tags.includes('latest') ? 'latest' : tags[0]) ?? null
+  const platformDigest = pickedRef ? selection.platform : null
 
-  async function fetchGcStatus() {
-    if (!isAdmin) return
-    try {
-      const status = await api.get('/api/v1/Registry/garbage-collection')
-      setGcStatus(status)
-    } catch {}
+  const manifestQuery = useApiQuery(
+    selectedRepo && selectedRef
+      ? `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(selectedRepo.name)}` +
+          `&reference=${encodeURIComponent(selectedRef)}` +
+          (platformDigest ? `&platformDigest=${encodeURIComponent(platformDigest)}` : '')
+      : null,
+    { onError: notifyError }
+  )
+  const manifest = manifestQuery.data
+  const loadingManifest = manifestQuery.loading
+
+  const gcQuery = useApiQuery(isAdmin ? '/api/v1/Registry/garbage-collection' : null)
+  const gcStatus = gcQuery.data ?? gcQuery.previousData
+
+  function selectRepository(repo) {
+    setRefreshTagsOf(null)
+    setSelection({ repo: repo.name, ref: null, platform: null })
+  }
+
+  function selectTagOrDigest(reference, platform = null) {
+    setSelection({ repo: selectedRepo.name, ref: reference, platform })
+  }
+
+  // Reloads the selected repository's tags from the registry and shows its default tag again.
+  function reloadSelectedRepository() {
+    setRefreshTagsOf(selectedRepo.name)
+    setSelection({ repo: selectedRepo.name, ref: null, platform: null })
+    tagsQuery.reload()
+    manifestQuery.reload()
+  }
+
+  function refreshRegistry() {
+    setRefreshCatalog(true)
+    reposQuery.reload()
+    if (selectedRepo) {
+      reloadSelectedRepository()
+    }
   }
 
   async function handleAcknowledgeGc() {
     try {
-      const status = await api.post('/api/v1/Registry/garbage-collection/acknowledge', {})
-      setGcStatus(status)
+      await api.post('/api/v1/Registry/garbage-collection/acknowledge', {})
+      gcQuery.reload()
       notify('Garbage collection marked as completed', 'ok')
     } catch (err) {
       notify(err.message, 'err')
-    }
-  }
-
-  async function fetchRepositories(forceRefresh = false) {
-    setLoadingRepos(true)
-    setRepoError('')
-    try {
-      const list = await api.get(`/api/v1/Registry/repositories${forceRefresh ? '?refresh=true' : ''}`)
-      setRepos(list || [])
-      if (list?.length > 0 && !selectedRepo) {
-        selectRepository(list[0], forceRefresh)
-      } else if (forceRefresh && selectedRepo) {
-        const updatedRepo = (list || []).find((r) => r.name === selectedRepo.name)
-        if (updatedRepo) {
-          selectRepository(updatedRepo, true)
-        }
-      }
-    } catch (err) {
-      setRepoError(err.message)
-    } finally {
-      setLoadingRepos(false)
-    }
-  }
-
-  async function selectRepository(repo, forceRefresh = false) {
-    const request = ++tagsRequest.current
-    manifestRequest.current++
-    setSelectedRepo(repo)
-    setSelectedRef(null)
-    setManifest(null)
-    setTagsData(null)
-    setLoadingManifest(false)
-    setLoadingTags(true)
-    try {
-      const data = await api.get(
-        `/api/v1/Registry/tags?repositoryName=${encodeURIComponent(repo.name)}${forceRefresh ? '&refresh=true' : ''}`
-      )
-      if (request !== tagsRequest.current) return
-      setTagsData(data)
-      if (data?.tags?.length > 0) {
-        const preferred = data.tags.includes('latest') ? 'latest' : data.tags[0]
-        selectTagOrDigest(repo.name, preferred)
-      }
-    } catch (err) {
-      if (request === tagsRequest.current) notify(err.message, 'err')
-    } finally {
-      if (request === tagsRequest.current) setLoadingTags(false)
-    }
-  }
-
-  async function selectTagOrDigest(repoName, reference, platformDigest = null) {
-    const request = ++manifestRequest.current
-    setSelectedRef(reference)
-    setLoadingManifest(true)
-    try {
-      const platformQuery = platformDigest ? `&platformDigest=${encodeURIComponent(platformDigest)}` : ''
-      const data = await api.get(
-        `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(repoName)}&reference=${encodeURIComponent(reference)}${platformQuery}`
-      )
-      if (request !== manifestRequest.current) return
-      setManifest(data)
-    } catch (err) {
-      if (request !== manifestRequest.current) return
-      notify(err.message, 'err')
-      setManifest(null)
-    } finally {
-      if (request === manifestRequest.current) setLoadingManifest(false)
     }
   }
 
@@ -123,7 +100,8 @@ export default function RegistryPage({ user, notify }) {
         `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(selectedRepo.name)}&reference=${encodeURIComponent(reference)}`
       )
       notify(`Deleted ${selectedRepo.name}:${reference}`, 'ok')
-      await Promise.all([selectRepository(selectedRepo, true), fetchGcStatus()])
+      reloadSelectedRepository()
+      gcQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
@@ -138,11 +116,6 @@ export default function RegistryPage({ user, notify }) {
     }
   }
 
-  useEffect(() => {
-    fetchRepositories()
-    fetchGcStatus()
-  }, [])
-
   const filteredRepos = repos.filter((r) =>
     r.name.toLowerCase().includes(repoSearch.trim().toLowerCase())
   )
@@ -153,7 +126,7 @@ export default function RegistryPage({ user, notify }) {
         <div>
           <h1>Registry Images & Tags</h1>
         </div>
-        <button onClick={() => fetchRepositories(true)} disabled={loadingRepos}>
+        <button onClick={refreshRegistry} disabled={loadingRepos}>
           <Icon name="refresh" size={15} />
           Refresh Registry
         </button>
@@ -166,7 +139,7 @@ export default function RegistryPage({ user, notify }) {
               <b style={{ color: 'var(--warn)' }}>Upstream Docker Registry Notice</b>
               <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>{repoError}</p>
             </div>
-            <button className="sm" onClick={() => fetchRepositories(true)}>Retry</button>
+            <button className="sm" onClick={refreshRegistry}>Retry</button>
           </div>
         </div>
       )}
@@ -271,7 +244,7 @@ export default function RegistryPage({ user, notify }) {
         <div className="card tight">
           <div className="panel-head">
             <h3 style={{ margin: 0 }}>
-              Tags {selectedRepo ? `(${tagsData?.tags?.length || 0})` : ''}
+              Tags {selectedRepo ? `(${tags.length})` : ''}
             </h3>
             <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
               {selectedRepo ? selectedRepo.name : 'Select a repository'}
@@ -283,20 +256,20 @@ export default function RegistryPage({ user, notify }) {
               <div className="empty">Select a repository to view its tags.</div>
             ) : loadingTags ? (
               <div className="empty"><span className="spin" /> Loading tags…</div>
-            ) : !tagsData?.tags?.length ? (
+            ) : !tags.length ? (
               <div className="empty">No tags in this repository.</div>
             ) : (
-              tagsData.tags.map((tag) => (
+              tags.map((tag) => (
                 <div
                   key={tag}
                   role="button"
                   tabIndex={0}
                   className={`list-item ${selectedRef === tag ? 'active' : ''}`}
-                  onClick={() => selectTagOrDigest(selectedRepo.name, tag)}
+                  onClick={() => selectTagOrDigest(tag)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
-                      selectTagOrDigest(selectedRepo.name, tag)
+                      selectTagOrDigest(tag)
                     }
                   }}
                 >
@@ -399,7 +372,7 @@ export default function RegistryPage({ user, notify }) {
                   <div className="meta-label">Created</div>
                   <div style={{ fontSize: 13, marginTop: 3 }}>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Multi-arch / N/A'}</div>
                 </div>
-                {tagsData?.tags?.includes(manifest.reference) && (
+                {tags.includes(manifest.reference) && (
                   <div className="meta-card" title={PULL_COUNT_HINT}>
                     <div className="meta-label">Pulls of this tag</div>
                     <div style={{ fontSize: 13, marginTop: 3 }}>
@@ -449,7 +422,7 @@ export default function RegistryPage({ user, notify }) {
                                 <button
                                   className="sm"
                                   disabled={isSelected}
-                                  onClick={() => selectTagOrDigest(manifest.repository, manifest.reference, p.digest)}
+                                  onClick={() => selectTagOrDigest(manifest.reference, p.digest)}
                                 >
                                   {isSelected ? 'Inspecting' : 'Inspect Platform'}
                                 </button>

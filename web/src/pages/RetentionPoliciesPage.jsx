@@ -1,10 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import { useApiQuery } from '../hooks/useApiQuery'
+
+const FILTER_FIELDS = [
+  { value: 'name', label: 'By Policy Name' },
+  { value: 'pattern', label: 'By Repository Pattern' },
+  {
+    value: 'status',
+    label: 'By Status',
+    optionsPlaceholder: 'Select status…',
+    options: [
+      { value: 'enabled', label: 'Enabled' },
+      { value: 'disabled', label: 'Disabled' }
+    ]
+  }
+]
 
 export default function RetentionPoliciesPage({ notify }) {
-  const [policies, setPolicies] = useState([])
-  const [loading, setLoading] = useState(true)
+  const policiesQuery = useApiQuery('/api/v1/RetentionPolicy', { onError: (err) => notify(err.message, 'err') })
+  const policies = (policiesQuery.data ?? policiesQuery.previousData) || []
+  const loading = policiesQuery.loading
 
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
@@ -25,38 +42,6 @@ export default function RetentionPoliciesPage({ notify }) {
   const [runProgress, setRunProgress] = useState(null)
   const [executionReport, setExecutionReport] = useState(null)
   const mounted = useRef(true)
-
-  async function loadPolicies() {
-    setLoading(true)
-    try {
-      const res = await api.get('/api/v1/RetentionPolicy')
-      setPolicies(res || [])
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    mounted.current = true
-    loadPolicies()
-    resumeRunningRun()
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-
-  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
-  async function resumeRunningRun() {
-    try {
-      const runs = await api.get('/api/v1/RetentionPolicy/runs')
-      const running = (runs || []).find((r) => r.status === 'Running')
-      if (running) await followRun(running)
-    } catch {
-      // The list of runs is a convenience; the policies table still loads without it.
-    }
-  }
 
   // The server answers "Run Now" at once and runs the policy in the background; poll until it has finished.
   async function waitForRun(run) {
@@ -87,7 +72,7 @@ export default function RetentionPoliciesPage({ notify }) {
             (problems > 0 ? `, ${problems} problem(s) — see the report.` : '.'),
           problems > 0 ? 'err' : 'ok'
         )
-        await loadPolicies()
+        policiesQuery.reload()
       }
     } catch (err) {
       if (mounted.current) notify(err.message, 'err')
@@ -98,6 +83,27 @@ export default function RetentionPoliciesPage({ notify }) {
       }
     }
   }
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  // Runs continue on the server after the page is left or reloaded: pick up one that is still going.
+  const resumeRun = useEffectEvent((run) => followRun(run))
+  useEffect(() => {
+    api.get('/api/v1/RetentionPolicy/runs').then(
+      (runs) => {
+        const running = (runs || []).find((r) => r.status === 'Running')
+        if (running && mounted.current) resumeRun(running)
+      },
+      () => {
+        // The list of runs is a convenience; the policies table still loads without it.
+      }
+    )
+  }, [])
 
   useEffect(() => {
     if (!modalOpen && !executionReport) return
@@ -157,7 +163,7 @@ export default function RetentionPoliciesPage({ notify }) {
         notify(`Retention policy "${payload.name}" created.`, 'ok')
       }
       setModalOpen(false)
-      await loadPolicies()
+      policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -172,7 +178,7 @@ export default function RetentionPoliciesPage({ notify }) {
     try {
       await api.del(`/api/v1/RetentionPolicy/${policy.id}`)
       notify(`Retention policy "${policy.name}" deleted.`, 'ok')
-      await loadPolicies()
+      policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
@@ -215,60 +221,19 @@ export default function RetentionPoliciesPage({ notify }) {
         </button>
       </div>
 
-      <div className="card filter-bar">
-        <form
-          className="row"
-          onSubmit={(e) => e.preventDefault()}
-        >
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 195 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="name">By Policy Name</option>
-            <option value="pattern">By Repository Pattern</option>
-            <option value="status">By Status</option>
-          </select>
-
-          {searchBy === 'status' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select status…</option>
-              <option value="enabled">Enabled</option>
-              <option value="disabled">Disabled</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter search value…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={FILTER_FIELDS}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">

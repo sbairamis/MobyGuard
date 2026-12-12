@@ -1,19 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../api'
 
 export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [setupToken, setSetupToken] = useState('')
-  const [tokenVerified, setTokenVerified] = useState(false)
+  const [setupTokenVerified, setTokenVerified] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!setupRequired) {
-      setTokenVerified(false)
-    }
-  }, [setupRequired])
+  // A verified setup token only matters while setup is still required.
+  const tokenVerified = setupRequired && setupTokenVerified
 
   async function handleSubmit(e) {
     e.preventDefault()

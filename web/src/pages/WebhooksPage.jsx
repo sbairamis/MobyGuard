@@ -1,10 +1,28 @@
 import { useEffect, useState } from 'react'
 import { api, formatDate } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import { useApiQuery } from '../hooks/useApiQuery'
+
+const FILTER_FIELDS = [
+  { value: 'name', label: 'By Webhook Name' },
+  {
+    value: 'provider',
+    label: 'By Provider',
+    optionsPlaceholder: 'Select provider…',
+    options: [
+      { value: 'slack', label: 'Slack' },
+      { value: 'discord', label: 'Discord' },
+      { value: 'teams', label: 'Microsoft Teams' }
+    ]
+  },
+  { value: 'pattern', label: 'By Repository Pattern' }
+]
 
 export default function WebhooksPage({ notify }) {
-  const [subscriptions, setSubscriptions] = useState([])
-  const [loading, setLoading] = useState(true)
+  const subscriptionsQuery = useApiQuery('/api/v1/WebhookSubscription', { onError: (err) => notify(err.message, 'err') })
+  const subscriptions = (subscriptionsQuery.data ?? subscriptionsQuery.previousData) || []
+  const loading = subscriptionsQuery.loading
 
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
@@ -23,22 +41,6 @@ export default function WebhooksPage({ notify }) {
   const [saving, setSaving] = useState(false)
 
   const [testingId, setTestingId] = useState(null)
-
-  async function loadSubscriptions() {
-    setLoading(true)
-    try {
-      const res = await api.get('/api/v1/WebhookSubscription')
-      setSubscriptions(res || [])
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    loadSubscriptions()
-  }, [])
 
   useEffect(() => {
     if (!modalOpen) return
@@ -99,7 +101,7 @@ export default function WebhooksPage({ notify }) {
       }
 
       setModalOpen(false)
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -114,7 +116,7 @@ export default function WebhooksPage({ notify }) {
     try {
       await api.del(`/api/v1/WebhookSubscription/${sub.id}`)
       notify(`Webhook "${sub.name}" deleted.`, 'ok')
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
@@ -129,7 +131,7 @@ export default function WebhooksPage({ notify }) {
       } else {
         notify(`Delivery failed for "${sub.name}" (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'Error'}`, 'err')
       }
-      await loadSubscriptions()
+      subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -158,58 +160,19 @@ export default function WebhooksPage({ notify }) {
         </button>
       </div>
 
-      <div className="card filter-bar">
-        <form className="row" onSubmit={(e) => e.preventDefault()}>
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 195 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="name">By Webhook Name</option>
-            <option value="provider">By Provider</option>
-            <option value="pattern">By Repository Pattern</option>
-          </select>
-
-          {searchBy === 'provider' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select provider…</option>
-              <option value="slack">Slack</option>
-              <option value="discord">Discord</option>
-              <option value="teams">Microsoft Teams</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter search value…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={FILTER_FIELDS}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">

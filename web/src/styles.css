@@ -154,11 +154,15 @@ main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; po
 }
 .card.tight { padding: 0; overflow: hidden; }
 .filter-bar { margin-bottom: 14px; padding: 12px 16px; }
+.filter-field { width: 215px; max-width: 100%; }
+.filter-value { width: 290px; max-width: 100%; }
 .pagination-bar {
   padding: 10px 16px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
   gap: 8px; flex-wrap: wrap;
 }
+.pagination-summary { font-size: 12.5px; }
+.pagination-buttons { gap: 6px; }
 .panel-head { padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .scroll-list { max-height: 580px; overflow-y: auto; }
 .form-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }

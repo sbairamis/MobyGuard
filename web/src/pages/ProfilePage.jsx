@@ -1,26 +1,17 @@
 import { useEffect, useState } from 'react'
 import { api, formatDate } from '../api'
 import Icon from '../components/Icon'
+import { useApiQuery } from '../hooks/useApiQuery'
 
 export default function ProfilePage({ notify }) {
-  const [profile, setProfile] = useState(null)
-  const [loadingProfile, setLoadingProfile] = useState(true)
+  const profileQuery = useApiQuery('/api/v1/User/me')
+  const profile = profileQuery.data
+  const loadingProfile = profileQuery.loading
 
   const [showPasswordModal, setShowPasswordModal] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [savingPassword, setSavingPassword] = useState(false)
-
-  useEffect(() => {
-    api.get('/api/v1/User/me')
-      .then((me) => {
-        if (me) {
-          setProfile(me)
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoadingProfile(false))
-  }, [])
 
   useEffect(() => {
     if (!showPasswordModal) return

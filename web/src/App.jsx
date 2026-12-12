@@ -116,7 +116,9 @@ export default function App() {
   async function handleLogout() {
     try {
       await api.post('/api/v1/User/logout')
-    } catch {}
+    } catch {
+      // Signed out locally either way; the session cookie expires on its own.
+    }
     saveSession(null)
     setUser(null)
   }

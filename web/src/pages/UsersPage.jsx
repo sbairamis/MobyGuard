@@ -1,19 +1,20 @@
 import { useEffect, useState } from 'react'
 import { api, formatDate } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Pagination from '../components/Pagination'
+import { useApiQuery } from '../hooks/useApiQuery'
+
+const PAGE_SIZE = 15
+const NO_FILTER = { page: 1, searchBy: '0', value: '' }
 
 export default function UsersPage({ user: currentUser, notify }) {
   const isAdmin = currentUser?.userType === 'Admin'
 
-  const [users, setUsers] = useState([])
-  const [userTypes, setUserTypes] = useState([])
-  const [totalRecords, setTotalRecords] = useState(0)
-  const [pageNumber, setPageNumber] = useState(1)
-  const [pageSize] = useState(15)
-
+  // The filter as edited in the bar, and the one the table shows (applied on Search).
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [query, setQuery] = useState(NO_FILTER)
 
   const [modalMode, setModalMode] = useState(null) // 'add' | 'edit' | 'password'
   const [selectedUser, setSelectedUser] = useState(null)
@@ -25,43 +26,45 @@ export default function UsersPage({ user: currentUser, notify }) {
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
 
-  async function loadUserTypes() {
-    try {
-      const types = await api.get('/api/v1/UserType')
-      setUserTypes(types || [])
-    } catch {}
+  const userTypes = useApiQuery('/api/v1/UserType').data || []
+
+  const params = new URLSearchParams({
+    PageNumber: String(query.page),
+    PageSize: String(PAGE_SIZE)
+  })
+  const trimmed = query.value.trim()
+  if (query.searchBy === 'username' && trimmed) {
+    params.set('Username', trimmed)
+  } else if (query.searchBy === 'role' && trimmed) {
+    params.set('UserTypeId', trimmed)
+  } else if (query.searchBy === 'status' && trimmed) {
+    params.set('IsActive', trimmed)
   }
 
-  async function loadUsers(page = pageNumber, overrideSearchBy = searchBy, overrideValue = filterValue) {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({
-        PageNumber: String(page),
-        PageSize: String(pageSize)
-      })
-      const trimmed = overrideValue.trim()
-      if (overrideSearchBy === 'username' && trimmed) {
-        params.set('Username', trimmed)
-      } else if (overrideSearchBy === 'role' && trimmed) {
-        params.set('UserTypeId', trimmed)
-      } else if (overrideSearchBy === 'status' && trimmed) {
-        params.set('IsActive', trimmed)
-      }
+  const usersQuery = useApiQuery(`/api/v1/User?${params}`, { onError: (err) => notify(err.message, 'err') })
+  const page = usersQuery.data ?? usersQuery.previousData
+  const users = page?.data || []
+  const totalRecords = page?.totalRecords || 0
+  const loading = usersQuery.loading
 
-      const res = await api.get(`/api/v1/User?${params.toString()}`)
-      setUsers(res?.data || [])
-      setTotalRecords(res?.totalRecords || 0)
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
+  const filterFields = [
+    { value: 'username', label: 'By Username', placeholder: 'Enter username…' },
+    {
+      value: 'role',
+      label: 'By Role',
+      optionsPlaceholder: 'Select role…',
+      options: userTypes.map((ut) => ({ value: String(ut.id), label: ut.type }))
+    },
+    {
+      value: 'status',
+      label: 'By Status',
+      optionsPlaceholder: 'Select status…',
+      options: [
+        { value: 'true', label: 'Active' },
+        { value: 'false', label: 'Disabled' }
+      ]
     }
-  }
-
-  useEffect(() => {
-    loadUserTypes()
-    loadUsers(1)
-  }, [])
+  ]
 
   useEffect(() => {
     if (!modalMode) return
@@ -125,7 +128,7 @@ export default function UsersPage({ user: currentUser, notify }) {
         notify(`Password reset for "${selectedUser.username}".`, 'ok')
       }
       setModalMode(null)
-      await loadUsers(pageNumber)
+      usersQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -140,13 +143,11 @@ export default function UsersPage({ user: currentUser, notify }) {
     try {
       await api.del(`/api/v1/User/${u.id}`)
       notify(`User "${u.username}" deleted.`, 'ok')
-      await loadUsers(pageNumber)
+      usersQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
   }
-
-  const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize))
 
   return (
     <div className="page">
@@ -162,81 +163,24 @@ export default function UsersPage({ user: currentUser, notify }) {
         )}
       </div>
 
-      <div className="card filter-bar">
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setPageNumber(1)
-            loadUsers(1)
-          }}
-        >
-          <select
-            value={searchBy}
-            onChange={(e) => {
-              setSearchBy(e.target.value)
-              setFilterValue('')
-            }}
-            style={{ width: 175 }}
-          >
-            <option value="0">All Fields (No Filter)</option>
-            <option value="username">By Username</option>
-            <option value="role">By Role</option>
-            <option value="status">By Status</option>
-          </select>
-
-          {searchBy === 'role' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select role…</option>
-              {userTypes.map((ut) => (
-                <option key={ut.id} value={ut.id}>{ut.type}</option>
-              ))}
-            </select>
-          ) : searchBy === 'status' ? (
-            <select
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 220 }}
-            >
-              <option value="">Select status…</option>
-              <option value="true">Active</option>
-              <option value="false">Disabled</option>
-            </select>
-          ) : (
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={searchBy === '0' ? 'Select a filter field first…' : 'Enter username…'}
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 260 }}
-            />
-          )}
-
-          <button type="submit">
-            <Icon name="search" size={14} /> Search
-          </button>
-
-          {searchBy !== '0' && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setSearchBy('0')
-                setFilterValue('')
-                setPageNumber(1)
-                loadUsers(1, '0', '')
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
+      <FilterBar
+        fields={filterFields}
+        field={searchBy}
+        value={filterValue}
+        onChange={(field, value) => {
+          setSearchBy(field)
+          setFilterValue(value)
+        }}
+        onSearch={() => {
+          setQuery({ page: 1, searchBy, value: filterValue })
+          usersQuery.reload()
+        }}
+        onClear={() => {
+          setSearchBy('0')
+          setFilterValue('')
+          setQuery(NO_FILTER)
+        }}
+      />
 
       <div className="card tight">
         <div className="table-wrap">
@@ -313,37 +257,13 @@ export default function UsersPage({ user: currentUser, notify }) {
           </table>
         </div>
 
-        {totalPages > 1 && (
-          <div className="pagination-bar">
-            <span className="muted" style={{ fontSize: 12.5 }}>
-              Page {pageNumber} of {totalPages} ({totalRecords} accounts)
-            </span>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                className="sm"
-                disabled={pageNumber <= 1}
-                onClick={() => {
-                  const next = pageNumber - 1
-                  setPageNumber(next)
-                  loadUsers(next)
-                }}
-              >
-                Previous
-              </button>
-              <button
-                className="sm"
-                disabled={pageNumber >= totalPages}
-                onClick={() => {
-                  const next = pageNumber + 1
-                  setPageNumber(next)
-                  loadUsers(next)
-                }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={query.page}
+          pageSize={PAGE_SIZE}
+          total={totalRecords}
+          noun="accounts"
+          onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
+        />
       </div>
 
       {modalMode && (

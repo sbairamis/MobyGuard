@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react'
 import { api, formatDate } from '../api'
+import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Pagination from '../components/Pagination'
+import { useApiQuery } from '../hooks/useApiQuery'
+
+const PAGE_SIZE = 15
+const NO_FILTER = { page: 1, searchBy: '0', value: '' }
+
+const FILTER_FIELDS = [
+  { value: 'username', label: 'By Username / Pattern', placeholder: 'Enter username or pattern (e.g. rpi-*)…' },
+  { value: 'pattern', label: 'By Repository Pattern', placeholder: 'Enter repository or pattern (e.g. namespace/*)…' }
+]
 
 function parsePatterns(rule) {
   if (Array.isArray(rule?.repositoryPatterns) && rule.repositoryPatterns.length > 0) {
@@ -15,17 +26,11 @@ function parsePatterns(rule) {
 export default function PermissionsPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
 
-  const [permissions, setPermissions] = useState([])
-  const [totalRecords, setTotalRecords] = useState(0)
-  const [pageNumber, setPageNumber] = useState(1)
-  const [pageSize] = useState(15)
-
+  // The filter as edited in the bar, and the one the table shows (applied on Search).
   const [searchBy, setSearchBy] = useState('0')
   const [filterValue, setFilterValue] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [query, setQuery] = useState(NO_FILTER)
 
-  const [usersList, setUsersList] = useState([])
-  const [availableRepos, setAvailableRepos] = useState([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRule, setEditingRule] = useState(null)
 
@@ -39,58 +44,32 @@ export default function PermissionsPage({ user, notify }) {
   const [formDelete, setFormDelete] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  async function loadPermissions(page = pageNumber, overrideSearchBy = searchBy, overrideValue = filterValue) {
-    setLoading(true)
-    try {
-      if (!isAdmin) {
-        const myPerms = await api.get('/api/v1/RepositoryPermission/me')
-        setPermissions(myPerms || [])
-        setTotalRecords(myPerms?.length || 0)
-      } else {
-        const params = new URLSearchParams({
-          PageNumber: String(page),
-          PageSize: String(pageSize)
-        })
-        const trimmed = overrideValue.trim()
-        if (overrideSearchBy === 'username' && trimmed) {
-          params.set('Username', trimmed)
-        } else if (overrideSearchBy === 'pattern' && trimmed) {
-          params.set('RepositoryPattern', trimmed)
-        }
-
-        const res = await api.get(`/api/v1/RepositoryPermission?${params.toString()}`)
-        setPermissions(res?.data || [])
-        setTotalRecords(res?.totalRecords || 0)
-      }
-    } catch (err) {
-      notify(err.message, 'err')
-    } finally {
-      setLoading(false)
-    }
+  // Admins see every policy, paged and filterable; other users see the policies that apply to them.
+  const params = new URLSearchParams({
+    PageNumber: String(query.page),
+    PageSize: String(PAGE_SIZE)
+  })
+  const trimmed = query.value.trim()
+  if (query.searchBy === 'username' && trimmed) {
+    params.set('Username', trimmed)
+  } else if (query.searchBy === 'pattern' && trimmed) {
+    params.set('RepositoryPattern', trimmed)
   }
 
-  async function loadUsersForDropdown() {
-    if (!isAdmin) return
-    try {
-      const res = await api.get('/api/v1/User?PageNumber=1&PageSize=100')
-      const nonAdmins = (res?.data || []).filter((u) => u.userType !== 'Admin')
-      setUsersList(nonAdmins)
-    } catch {}
-  }
+  const permissionsQuery = useApiQuery(
+    isAdmin ? `/api/v1/RepositoryPermission?${params}` : '/api/v1/RepositoryPermission/me',
+    { onError: (err) => notify(err.message, 'err') }
+  )
+  const result = permissionsQuery.data ?? permissionsQuery.previousData
+  const permissions = (isAdmin ? result?.data : result) || []
+  const totalRecords = (isAdmin ? result?.totalRecords : result?.length) || 0
+  const loading = permissionsQuery.loading
 
-  async function loadAvailableRepos() {
-    if (!isAdmin) return
-    try {
-      const repos = await api.get('/api/v1/Registry/repositories')
-      setAvailableRepos((repos || []).map((r) => r.name).filter(Boolean))
-    } catch {}
-  }
-
-  useEffect(() => {
-    loadPermissions(1)
-    loadUsersForDropdown()
-    loadAvailableRepos()
-  }, [])
+  const usersList = (useApiQuery(isAdmin ? '/api/v1/User?PageNumber=1&PageSize=100' : null).data?.data || [])
+    .filter((u) => u.userType !== 'Admin')
+  const availableRepos = (useApiQuery(isAdmin ? '/api/v1/Registry/repositories' : null).data || [])
+    .map((r) => r.name)
+    .filter(Boolean)
 
   useEffect(() => {
     if (!modalOpen) return
@@ -209,7 +188,7 @@ export default function PermissionsPage({ user, notify }) {
         notify('Permission policy created.', 'ok')
       }
       setModalOpen(false)
-      await loadPermissions(pageNumber)
+      permissionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     } finally {
@@ -225,13 +204,11 @@ export default function PermissionsPage({ user, notify }) {
     try {
       await api.del(`/api/v1/RepositoryPermission/${rule.id}`)
       notify('Permission policy deleted.', 'ok')
-      await loadPermissions(pageNumber)
+      permissionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
   }
-
-  const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize))
 
   return (
     <div className="page">
@@ -248,63 +225,24 @@ export default function PermissionsPage({ user, notify }) {
       </div>
 
       {isAdmin && (
-        <div className="card filter-bar">
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setPageNumber(1)
-              loadPermissions(1)
-            }}
-          >
-            <select
-              value={searchBy}
-              onChange={(e) => {
-                setSearchBy(e.target.value)
-                setFilterValue('')
-              }}
-              style={{ width: 215 }}
-            >
-              <option value="0">All Fields (No Filter)</option>
-              <option value="username">By Username / Pattern</option>
-              <option value="pattern">By Repository Pattern</option>
-            </select>
-
-            <input
-              type="text"
-              disabled={searchBy === '0'}
-              placeholder={
-                searchBy === '0'
-                  ? 'Select a filter field first…'
-                  : searchBy === 'username'
-                    ? 'Enter username or pattern (e.g. rpi-*)…'
-                    : 'Enter repository or pattern (e.g. namespace/*)…'
-              }
-              value={filterValue}
-              onChange={(e) => setFilterValue(e.target.value)}
-              style={{ width: 290 }}
-            />
-
-            <button type="submit">
-              <Icon name="search" size={14} /> Search
-            </button>
-
-            {searchBy !== '0' && (
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => {
-                  setSearchBy('0')
-                  setFilterValue('')
-                  setPageNumber(1)
-                  loadPermissions(1, '0', '')
-                }}
-              >
-                Clear
-              </button>
-            )}
-          </form>
-        </div>
+        <FilterBar
+          fields={FILTER_FIELDS}
+          field={searchBy}
+          value={filterValue}
+          onChange={(field, value) => {
+            setSearchBy(field)
+            setFilterValue(value)
+          }}
+          onSearch={() => {
+            setQuery({ page: 1, searchBy, value: filterValue })
+            permissionsQuery.reload()
+          }}
+          onClear={() => {
+            setSearchBy('0')
+            setFilterValue('')
+            setQuery(NO_FILTER)
+          }}
+        />
       )}
 
       <div className="card tight">
@@ -396,36 +334,14 @@ export default function PermissionsPage({ user, notify }) {
           </table>
         </div>
 
-        {isAdmin && totalPages > 1 && (
-          <div className="pagination-bar">
-            <span className="muted" style={{ fontSize: 12.5 }}>
-              Page {pageNumber} of {totalPages} ({totalRecords} policies)
-            </span>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                className="sm"
-                disabled={pageNumber <= 1}
-                onClick={() => {
-                  const next = pageNumber - 1
-                  setPageNumber(next)
-                  loadPermissions(next)
-                }}
-              >
-                Previous
-              </button>
-              <button
-                className="sm"
-                disabled={pageNumber >= totalPages}
-                onClick={() => {
-                  const next = pageNumber + 1
-                  setPageNumber(next)
-                  loadPermissions(next)
-                }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+        {isAdmin && (
+          <Pagination
+            page={query.page}
+            pageSize={PAGE_SIZE}
+            total={totalRecords}
+            noun="policies"
+            onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
+          />
         )}
       </div>
 
