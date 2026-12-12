@@ -248,7 +248,8 @@ docker exec registry /bin/registry garbage-collect /etc/docker/registry/config.y
   during a collection can be left incomplete.
 - Do not add `--delete-untagged`. It is not needed to free what MobyGuard deletes, it also removes signatures and
   SBOMs, and on `registry:2` it removes the platform images of multi-platform tags, which breaks pulls of them.
-- Add `--dry-run` to preview the result. After a collection, select **Mark GC Completed** on the Images & Tags page.
+- Add `--dry-run` to preview the result. After a collection, select **Mark as done** in the disk-space notice on the
+  Images page, which administrators see while deleted images still take up space.
 
 ## License
 
