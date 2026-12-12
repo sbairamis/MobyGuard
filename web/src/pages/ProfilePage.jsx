@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, formatDate } from '../api'
 import Icon from '../components/Icon'
+import Modal from '../components/Modal'
 import { useApiQuery } from '../hooks/useApiQuery'
 
 export default function ProfilePage({ notify }) {
@@ -12,15 +13,6 @@ export default function ProfilePage({ notify }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [savingPassword, setSavingPassword] = useState(false)
-
-  useEffect(() => {
-    if (!showPasswordModal) return
-    function onKeyDown(e) {
-      if (e.key === 'Escape') setShowPasswordModal(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [showPasswordModal])
 
   function openPasswordModal() {
     setCurrentPassword('')
@@ -86,56 +78,51 @@ export default function ProfilePage({ notify }) {
       </div>
 
       {showPasswordModal && (
-        <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleChangePassword}>
-            <div className="modal-head">
-              <h2>Change Password</h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setShowPasswordModal(false)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
+        <Modal
+          title="Change Password"
+          onClose={() => setShowPasswordModal(false)}
+          onSubmit={handleChangePassword}
+        >
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            Your password is used for both this web dashboard and <code>docker login</code>.
+          </p>
 
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Your password is used for both this web dashboard and <code>docker login</code>.
-            </p>
+          <label className="field">
+            Current Password
+            <input
+              type="password"
+              required
+              data-autofocus
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </label>
 
-            <label className="field">
-              Current Password
-              <input
-                type="password"
-                required
-                autoFocus
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-              />
-            </label>
+          <label className="field">
+            New Password
+            <input
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+            <span className="field-hint">
+              Must be 8–64 characters with uppercase, lowercase, number, and symbol (not blacklisted).
+            </span>
+          </label>
 
-            <label className="field">
-              New Password
-              <input
-                type="password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-              />
-              <span className="field-hint">
-                Must be 8–64 characters with uppercase, lowercase, number, and symbol (not blacklisted).
-              </span>
-            </label>
-
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setShowPasswordModal(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={savingPassword}>
-                {savingPassword ? <span className="spin" /> : 'Update Password'}
-              </button>
-            </div>
-          </form>
-        </div>
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setShowPasswordModal(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={savingPassword}>
+              {savingPassword ? <span className="spin" /> : 'Update Password'}
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   )

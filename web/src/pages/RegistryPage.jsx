@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Icon from '../components/Icon'
 import { useApiQuery } from '../hooks/useApiQuery'
+import { useConfirm } from '../hooks/useConfirm'
 
 export default function RegistryPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
@@ -14,6 +15,7 @@ export default function RegistryPage({ user, notify }) {
   // Set by Refresh Registry and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
   const [refreshCatalog, setRefreshCatalog] = useState(false)
   const [refreshTagsOf, setRefreshTagsOf] = useState(null)
+  const [confirm, confirmDialog] = useConfirm()
 
   // Every answer is matched to what was asked for: on a slow registry, an earlier repository's tags or an earlier
   // tag's manifest can arrive after the one clicked since, and must not show (or offer to delete the wrong
@@ -92,9 +94,12 @@ export default function RegistryPage({ user, notify }) {
 
   async function handleDeleteManifest(reference) {
     if (!selectedRepo) return
-    if (!window.confirm(`Delete "${selectedRepo.name}:${reference}" from the Docker Registry? Note: In Registry v3, deleting a manifest removes all tags pointing to the same sha256 digest.`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete ${selectedRepo.name}:${reference}?`,
+      message: 'The image is deleted from the registry. On registry:3, every tag that points to the same sha256 digest is deleted with it.',
+      confirmLabel: 'Delete'
+    })
+    if (!confirmed) return
     try {
       await api.del(
         `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(selectedRepo.name)}&reference=${encodeURIComponent(reference)}`
@@ -510,6 +515,7 @@ export default function RegistryPage({ user, notify }) {
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   )
 }

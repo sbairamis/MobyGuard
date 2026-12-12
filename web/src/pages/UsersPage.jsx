@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, formatDate } from '../api'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
+import Modal from '../components/Modal'
 import Pagination from '../components/Pagination'
 import { useApiQuery } from '../hooks/useApiQuery'
+import { useConfirm } from '../hooks/useConfirm'
 
 const PAGE_SIZE = 15
 const NO_FILTER = { page: 1, searchBy: '0', value: '' }
@@ -25,6 +27,7 @@ export default function UsersPage({ user: currentUser, notify }) {
   const [isActive, setIsActive] = useState(true)
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
+  const [confirm, confirmDialog] = useConfirm()
 
   const userTypes = useApiQuery('/api/v1/UserType').data || []
 
@@ -65,15 +68,6 @@ export default function UsersPage({ user: currentUser, notify }) {
       ]
     }
   ]
-
-  useEffect(() => {
-    if (!modalMode) return
-    function onKeyDown(e) {
-      if (e.key === 'Escape') setModalMode(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalMode])
 
   function openAddModal() {
     setSelectedUser(null)
@@ -137,9 +131,12 @@ export default function UsersPage({ user: currentUser, notify }) {
   }
 
   async function handleDeleteUser(u) {
-    if (!window.confirm(`Delete user "${u.username}" and all of their repository permission policies?`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete user ${u.username}?`,
+      message: 'Their repository permission policies are deleted with them.',
+      confirmLabel: 'Delete user'
+    })
+    if (!confirmed) return
     try {
       await api.del(`/api/v1/User/${u.id}`)
       notify(`User "${u.username}" deleted.`, 'ok')
@@ -267,118 +264,116 @@ export default function UsersPage({ user: currentUser, notify }) {
       </div>
 
       {modalMode && (
-        <div className="modal-backdrop" onClick={() => setModalMode(null)}>
-          <form className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
-            <div className="modal-head">
-              <h2>
-                {modalMode === 'add' && 'Create User / Service Account'}
-                {modalMode === 'edit' && `Edit Account: ${selectedUser?.username}`}
-                {modalMode === 'password' && `Reset Password: ${selectedUser?.username}`}
-              </h2>
-              <button type="button" className="ghost icon-btn sm" aria-label="Close modal" onClick={() => setModalMode(null)}>
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-
-            {modalMode === 'password' ? (
-              <label className="field">
-                New Password
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  autoFocus
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter new password…"
-                />
-                <span className="field-hint">
-                  Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-                </span>
-              </label>
-            ) : (
-              <>
-                <div className="form-grid-2">
-                  <label className="field">
-                    Username
-                    <input
-                      type="text"
-                      required
-                      autoComplete="off"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="ci-deployer"
-                    />
-                  </label>
-                  <label className="field">
-                    Role
-                    <select
-                      value={userTypeId}
-                      onChange={(e) => setUserTypeId(e.target.value)}
-                      disabled={modalMode === 'edit' && (selectedUser?.id === 1 || selectedUser?.id === currentUser?.id)}
-                    >
-                      {userTypes.map((ut) => (
-                        <option key={ut.id} value={ut.id}>{ut.type}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
+        <Modal
+          title={
+            modalMode === 'add'
+              ? 'Create User / Service Account'
+              : modalMode === 'edit'
+                ? `Edit Account: ${selectedUser?.username}`
+                : `Reset Password: ${selectedUser?.username}`
+          }
+          onClose={() => setModalMode(null)}
+          onSubmit={handleSubmit}
+        >
+          {modalMode === 'password' ? (
+            <label className="field">
+              New Password
+              <input
+                type="password"
+                required
+                minLength={8}
+                data-autofocus
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter new password…"
+              />
+              <span className="field-hint">
+                Must be 8–64 characters with uppercase, lowercase, number, and symbol.
+              </span>
+            </label>
+          ) : (
+            <>
+              <div className="form-grid-2">
                 <label className="field">
-                  Description <span className="field-optional">(optional)</span>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                  Username
+                  <input
+                    type="text"
+                    required
+                    autoComplete="off"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="ci-deployer"
                   />
                 </label>
+                <label className="field">
+                  Role
+                  <select
+                    value={userTypeId}
+                    onChange={(e) => setUserTypeId(e.target.value)}
+                    disabled={modalMode === 'edit' && (selectedUser?.id === 1 || selectedUser?.id === currentUser?.id)}
+                  >
+                    {userTypes.map((ut) => (
+                      <option key={ut.id} value={ut.id}>{ut.type}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
-                {modalMode === 'add' && (
-                  <label className="field">
-                    Password
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                    <span className="field-hint">
-                      Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-                    </span>
-                  </label>
-                )}
+              <label className="field">
+                Description <span className="field-optional">(optional)</span>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                />
+              </label>
 
-                {modalMode === 'edit' && (
-                  <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={isActive}
-                      disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
-                      onChange={(e) => setIsActive(e.target.checked)}
-                      style={{ width: 16, height: 16 }}
-                    />
-                    <span>Account is Active (allowed to authenticate)</span>
-                  </label>
-                )}
-              </>
-            )}
+              {modalMode === 'add' && (
+                <label className="field">
+                  Password
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Must be 8–64 characters with uppercase, lowercase, number, and symbol.
+                  </span>
+                </label>
+              )}
 
-            <div className="modal-foot">
-              <button type="button" className="ghost" onClick={() => setModalMode(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {saving ? <span className="spin" /> : 'Save'}
-              </button>
-            </div>
-          </form>
-        </div>
+              {modalMode === 'edit' && (
+                <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    style={{ width: 16, height: 16 }}
+                  />
+                  <span>Account is Active (allowed to authenticate)</span>
+                </label>
+              )}
+            </>
+          )}
+
+          <div className="modal-foot">
+            <button type="button" className="ghost" onClick={() => setModalMode(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={saving}>
+              {saving ? <span className="spin" /> : 'Save'}
+            </button>
+          </div>
+        </Modal>
       )}
+      {confirmDialog}
     </div>
   )
 }
