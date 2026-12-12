@@ -1,4 +1,3 @@
-using System.IO.Enumeration;
 using System.Linq.Expressions;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -319,7 +318,7 @@ public class RetentionPolicyRepository(
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var protectedPatterns = ParseProtectedPatterns(policy.ProtectedTagPatterns);
+            var protectedPatterns = RetentionRules.ParseProtectedPatterns(policy.ProtectedTagPatterns);
             var executionResult = new RetentionExecutionResultDto
             {
                 PolicyId = policy.Id,
@@ -334,148 +333,7 @@ public class RetentionPolicyRepository(
             foreach (var repo in matchingRepos)
             {
                 onProgress?.Invoke(processedRepos++, matchingRepos.Count);
-                var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo);
-                if (scan.ListingProblem is not null)
-                {
-                    executionResult.SkippedRepositoriesCount++;
-                    executionResult.Items.Add(new RetentionTagActionDto
-                    {
-                        Repository = repo,
-                        Action = ActionError,
-                        Reason = $"{scan.ListingProblem}; repository skipped"
-                    });
-                    continue;
-                }
-
-                if (scan.Tags.Count == 0 && scan.UnreadableTags.Count == 0)
-                {
-                    continue;
-                }
-
-                var unreadableTags = scan.UnreadableTags;
-                var tagSnapshots = scan.Tags
-                    .Select(t => (t.Tag, t.Digest, t.CreatedAt, MatchedProtectedPattern: FindMatchingProtectedPattern(t.Tag, protectedPatterns)))
-                    .ToList();
-
-                // Fail closed: deleting a manifest removes every tag that points at it, so a tag we could not read
-                // might be a protected or newest tag sharing a digest with a deletion candidate, or might itself be
-                // misranked. Leave the whole repository alone until the registry answers for every tag.
-                if (unreadableTags.Count > 0)
-                {
-                    executionResult.SkippedRepositoriesCount++;
-                    foreach (var (tag, problem) in unreadableTags)
-                    {
-                        executionResult.Items.Add(new RetentionTagActionDto
-                        {
-                            Repository = repo,
-                            Tag = tag,
-                            Action = ActionError,
-                            Reason = $"{problem}; nothing in this repository was deleted"
-                        });
-                    }
-
-                    continue;
-                }
-
-                executionResult.EvaluatedTagsCount += tagSnapshots.Count;
-
-                // Deleting is per image (digest): the registry removes every tag that points at it. So rules are
-                // applied to images, and an image is kept whenever any of its tags must be kept.
-                var images = tagSnapshots
-                    .GroupBy(s => s.Digest, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => new RetentionImage(
-                        g.Key,
-                        g.First().CreatedAt,
-                        g.OrderBy(s => s.Tag, StringComparer.Ordinal).Select(s => (s.Tag, s.MatchedProtectedPattern)).ToList()))
-                    .ToList();
-
-                void Report(RetentionImage image, string tag, string action, string reason) =>
-                    executionResult.Items.Add(new RetentionTagActionDto
-                    {
-                        Repository = repo,
-                        Tag = tag,
-                        Digest = image.Digest,
-                        CreatedAt = image.CreatedAt,
-                        Action = action,
-                        Reason = reason
-                    });
-
-                // 1. Images carrying a protected tag are kept, together with their other tags.
-                foreach (var image in images.Where(i => i.ProtectingTag is not null))
-                {
-                    foreach (var (tag, pattern) in image.Tags)
-                    {
-                        if (pattern is not null)
-                        {
-                            executionResult.ProtectedTagsCount++;
-                            Report(image, tag, "Kept", $"Protected by pattern '{pattern}'");
-                        }
-                        else
-                        {
-                            executionResult.SkippedSharedDigestTagsCount++;
-                            Report(image, tag, "SkippedSharedDigest", $"Same image as protected tag '{image.ProtectingTag}'");
-                        }
-                    }
-                }
-
-                // 2. Images whose age is unknown are kept. Without a real creation date there is no basis for ranking
-                //    or ageing them, and reproducible builds (Jib, ko, Bazel, Nix, Buildpacks) stamp every image
-                //    with 1970/1980, which would otherwise make the newest release look decades old.
-                foreach (var image in images.Where(i => i.ProtectingTag is null && !HasRealCreationDate(i.CreatedAt)))
-                {
-                    var reason = image.CreatedAt is null
-                        ? "Image has no creation date; never deleted automatically"
-                        : $"Placeholder creation date {image.CreatedAt.Value:yyyy-MM-dd} (reproducible build); never deleted automatically";
-                    foreach (var (tag, _) in image.Tags)
-                    {
-                        Report(image, tag, "Kept", reason);
-                    }
-                }
-
-                // 3. Rank the remaining images newest-first and apply the policy rules to each image.
-                var ranked = images
-                    .Where(i => i.ProtectingTag is null && HasRealCreationDate(i.CreatedAt))
-                    .OrderByDescending(i => i.CreatedAt!.Value)
-                    .ThenByDescending(i => i.Tags[^1].Tag, StringComparer.Ordinal)
-                    .ToList();
-
-                for (var index = 0; index < ranked.Count; index++)
-                {
-                    var image = ranked[index];
-                    var (expired, reason) = EvaluateExpiry(policy, index, image.CreatedAt, nowUtc);
-
-                    if (!expired)
-                    {
-                        foreach (var (tag, _) in image.Tags)
-                        {
-                            Report(image, tag, "Kept", reason);
-                        }
-
-                        continue;
-                    }
-
-                    if (!dryRun)
-                    {
-                        var delRes = await registryRepository.DeleteManifestForRetentionAsync(repo, image.Digest, actor, clientAddress);
-                        if (delRes.Status != RepositoryStatus.Success)
-                        {
-                            executionResult.FailedDeletionsCount++;
-                            foreach (var (tag, _) in image.Tags)
-                            {
-                                Report(image, tag, ActionError, $"{reason}, but the registry delete failed ({delRes.Status})");
-                            }
-
-                            continue;
-                        }
-                    }
-
-                    executionResult.DeletedDigestsCount++;
-                    foreach (var (tag, _) in image.Tags)
-                    {
-                        executionResult.DeletedTagsCount++;
-                        Report(image, tag, dryRun ? "WouldDelete" : "Deleted", reason);
-                    }
-                }
+                await ApplyToRepositoryAsync(policy, repo, protectedPatterns, executionResult, nowUtc, actor, clientAddress);
             }
 
             onProgress?.Invoke(matchingRepos.Count, matchingRepos.Count);
@@ -519,60 +377,119 @@ public class RetentionPolicyRepository(
         }
     }
 
-    private sealed record RetentionImage(
-        string Digest,
-        DateTime? CreatedAt,
-        List<(string Tag, string? MatchedProtectedPattern)> Tags)
-    {
-        public string? ProtectingTag => Tags.FirstOrDefault(t => t.MatchedProtectedPattern is not null).Tag;
-    }
-
     /// <summary>
-    /// Creation dates before this are placeholders (the Unix epoch, or 1980 for zip-compatible tooling such as
-    /// Buildpacks) rather than real build times; container images did not exist then.
+    /// Applies a policy to one repository: reads its tags, lets <see cref="RetentionRules.Decide"/> judge each image,
+    /// and deletes the expired ones unless this is a dry run. Every tag's outcome is added to the result.
     /// </summary>
-    internal static readonly DateTime PlaceholderCreationDateCutoff = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
-    internal static bool HasRealCreationDate(DateTime? createdAt)
-        => createdAt.HasValue && createdAt.Value >= PlaceholderCreationDateCutoff;
-
-    /// <summary>
-    /// Decides whether the image at <paramref name="newestFirstIndex"/> (0 = newest non-protected image) expires.
-    /// Each configured rule must agree before an image is deleted: Keep Last N is a floor that Max Age can never
-    /// cut into, and Max Age spares recent images beyond the newest N.
-    /// </summary>
-    internal static (bool Expired, string Reason) EvaluateExpiry(
+    private async Task ApplyToRepositoryAsync(
         RetentionPolicy policy,
-        int newestFirstIndex,
-        DateTime? createdAt,
-        DateTime nowUtc)
+        string repo,
+        List<string> protectedPatterns,
+        RetentionExecutionResultDto executionResult,
+        DateTime nowUtc,
+        AuditActor actor,
+        IPAddress? clientAddress)
     {
-        var keepLast = policy.KeepLastCount;
-        var maxAgeDays = policy.MaxAgeDays;
-
-        if (keepLast.HasValue && newestFirstIndex < keepLast.Value)
+        var scan = await registryRepository.ScanRepositoryForRetentionAsync(repo);
+        if (scan.ListingProblem is not null)
         {
-            return (false, $"Among the newest {keepLast.Value} image(s)");
+            executionResult.SkippedRepositoriesCount++;
+            executionResult.Items.Add(new RetentionTagActionDto
+            {
+                Repository = repo,
+                Action = ActionError,
+                Reason = $"{scan.ListingProblem}; repository skipped"
+            });
+            return;
         }
 
-        if (maxAgeDays.HasValue)
+        if (scan.Tags.Count == 0 && scan.UnreadableTags.Count == 0)
         {
-            if (!createdAt.HasValue)
-            {
-                return (false, "Creation date unknown, so it cannot be judged by age");
-            }
-
-            if ((nowUtc - createdAt.Value).TotalDays <= maxAgeDays.Value)
-            {
-                return (false, $"Not older than {maxAgeDays.Value} day(s)");
-            }
-
-            return (true, keepLast.HasValue
-                ? $"Beyond the newest {keepLast.Value} image(s) and older than {maxAgeDays.Value} day(s)"
-                : $"Older than {maxAgeDays.Value} day(s)");
+            return;
         }
 
-        return (true, $"Beyond the newest {keepLast!.Value} image(s)");
+        // Fail closed: deleting a manifest removes every tag that points at it, so a tag we could not read
+        // might be a protected or newest tag sharing a digest with a deletion candidate, or might itself be
+        // misranked. Leave the whole repository alone until the registry answers for every tag.
+        if (scan.UnreadableTags.Count > 0)
+        {
+            executionResult.SkippedRepositoriesCount++;
+            foreach (var (tag, problem) in scan.UnreadableTags)
+            {
+                executionResult.Items.Add(new RetentionTagActionDto
+                {
+                    Repository = repo,
+                    Tag = tag,
+                    Action = ActionError,
+                    Reason = $"{problem}; nothing in this repository was deleted"
+                });
+            }
+
+            return;
+        }
+
+        executionResult.EvaluatedTagsCount += scan.Tags.Count;
+
+        var images = RetentionRules.GroupIntoImages(
+            scan.Tags.Select(t => (t.Tag, t.Digest, t.CreatedAt)),
+            protectedPatterns);
+
+        void Report(RetentionImage image, string tag, string action, string reason) =>
+            executionResult.Items.Add(new RetentionTagActionDto
+            {
+                Repository = repo,
+                Tag = tag,
+                Digest = image.Digest,
+                CreatedAt = image.CreatedAt,
+                Action = action,
+                Reason = reason
+            });
+
+        foreach (var verdict in RetentionRules.Decide(policy, images, nowUtc))
+        {
+            var image = verdict.Image;
+            switch (verdict.Outcome)
+            {
+                case RetentionOutcome.Protected:
+                    executionResult.ProtectedTagsCount++;
+                    Report(image, verdict.Tag!, "Kept", verdict.Reason);
+                    break;
+
+                case RetentionOutcome.SharedWithProtected:
+                    executionResult.SkippedSharedDigestTagsCount++;
+                    Report(image, verdict.Tag!, "SkippedSharedDigest", verdict.Reason);
+                    break;
+
+                case RetentionOutcome.Kept:
+                    Report(image, verdict.Tag!, "Kept", verdict.Reason);
+                    break;
+
+                case RetentionOutcome.Expired:
+                    if (!executionResult.DryRun)
+                    {
+                        var delRes = await registryRepository.DeleteManifestForRetentionAsync(repo, image.Digest, actor, clientAddress);
+                        if (delRes.Status != RepositoryStatus.Success)
+                        {
+                            executionResult.FailedDeletionsCount++;
+                            foreach (var (tag, _) in image.Tags)
+                            {
+                                Report(image, tag, ActionError, $"{verdict.Reason}, but the registry delete failed ({delRes.Status})");
+                            }
+
+                            break;
+                        }
+                    }
+
+                    executionResult.DeletedDigestsCount++;
+                    foreach (var (tag, _) in image.Tags)
+                    {
+                        executionResult.DeletedTagsCount++;
+                        Report(image, tag, executionResult.DryRun ? "WouldDelete" : "Deleted", verdict.Reason);
+                    }
+
+                    break;
+            }
+        }
     }
 
     private static string DescribePolicy(RetentionPolicy policy) => AuditService.Describe(
@@ -590,7 +507,7 @@ public class RetentionPolicyRepository(
     {
         normalizedName = dto.Name?.Trim() ?? string.Empty;
         normalizedPattern = dto.RepositoryPattern?.Trim().ToLowerInvariant() ?? string.Empty;
-        var protectedPatterns = ParseProtectedPatterns(dto.ProtectedTagPatterns);
+        var protectedPatterns = RetentionRules.ParseProtectedPatterns(dto.ProtectedTagPatterns);
         normalizedProtected = string.Join(",", protectedPatterns);
 
         // A pattern that can never match a tag protects nothing, silently. Reject it instead.
@@ -705,38 +622,8 @@ public class RetentionPolicyRepository(
         return executedCount;
     }
 
-    internal static List<string> ParseProtectedPatterns(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return [];
-        }
-
-        // Accept commas, semicolons and any whitespace: "latest prod*" must mean two patterns, not one that
-        // matches nothing.
-        return raw
-            .Split(ProtectedTagPatternSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    private static readonly char[] ProtectedTagPatternSeparators = [',', ';', ' ', '\t', '\r', '\n'];
-
     // OCI tag characters plus the * and ? wildcards, up to the 128-character tag limit.
     private static readonly Regex ProtectedTagPatternRegex = new(@"^[A-Za-z0-9_.\-*?]{1,128}$", RegexOptions.Compiled);
-
-    internal static string? FindMatchingProtectedPattern(string tag, List<string> patterns)
-    {
-        foreach (var pattern in patterns)
-        {
-            if (FileSystemName.MatchesSimpleExpression(pattern, tag, ignoreCase: true))
-            {
-                return pattern;
-            }
-        }
-
-        return null;
-    }
 
     private static RetentionPolicyDto MapToDto(RetentionPolicy p) => new()
     {

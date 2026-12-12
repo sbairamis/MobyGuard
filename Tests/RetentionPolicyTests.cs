@@ -329,7 +329,7 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         var policy = new RetentionPolicy { Name = "t", KeepLastCount = keepLast, MaxAgeDays = maxAgeDays };
         DateTime? createdAt = ageDays.HasValue ? now.AddDays(-ageDays.Value) : null;
 
-        var (expired, _) = MobyGuard.Repos.RetentionPolicyRepository.EvaluateExpiry(policy, index, createdAt, now);
+        var (expired, _) = MobyGuard.Helpers.RetentionRules.EvaluateExpiry(policy, index, createdAt, now);
 
         Assert.Equal(expected, expired);
     }
@@ -422,7 +422,7 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     [InlineData("", new string[0])]
     public void ParseProtectedPatterns_AcceptsCommasSemicolonsAndWhitespace(string raw, string[] expected)
     {
-        Assert.Equal(expected, MobyGuard.Repos.RetentionPolicyRepository.ParseProtectedPatterns(raw));
+        Assert.Equal(expected, MobyGuard.Helpers.RetentionRules.ParseProtectedPatterns(raw));
     }
 
     [Fact]
