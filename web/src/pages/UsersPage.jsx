@@ -8,13 +8,14 @@ import { useApiQuery } from '../hooks/useApiQuery'
 import { useConfirm } from '../hooks/useConfirm'
 
 const PAGE_SIZE = 15
-const NO_FILTER = { page: 1, searchBy: '0', value: '' }
+const PASSWORD_HINT = '8–64 characters with upper- and lowercase letters, a number and a symbol. No spaces.'
+const NO_FILTER = { page: 1, searchBy: 'username', value: '' }
 
 export default function UsersPage({ user: currentUser, notify }) {
   const isAdmin = currentUser?.userType === 'Admin'
 
   // The filter as edited in the bar, and the one the table shows (applied on Search).
-  const [searchBy, setSearchBy] = useState('0')
+  const [searchBy, setSearchBy] = useState('username')
   const [filterValue, setFilterValue] = useState('')
   const [query, setQuery] = useState(NO_FILTER)
 
@@ -51,17 +52,17 @@ export default function UsersPage({ user: currentUser, notify }) {
   const loading = usersQuery.loading
 
   const filterFields = [
-    { value: 'username', label: 'By Username', placeholder: 'Enter username…' },
+    { value: 'username', label: 'Username', placeholder: 'Username contains…' },
     {
       value: 'role',
-      label: 'By Role',
-      optionsPlaceholder: 'Select role…',
+      label: 'Role',
+      optionsPlaceholder: 'Any role',
       options: userTypes.map((ut) => ({ value: String(ut.id), label: ut.type }))
     },
     {
       value: 'status',
-      label: 'By Status',
-      optionsPlaceholder: 'Select status…',
+      label: 'Status',
+      optionsPlaceholder: 'Any status',
       options: [
         { value: 'true', label: 'Active' },
         { value: 'false', label: 'Disabled' }
@@ -106,7 +107,7 @@ export default function UsersPage({ user: currentUser, notify }) {
           userTypeId: Number(userTypeId),
           description: description.trim()
         })
-        notify(`User "${username}" created.`, 'ok')
+        notify(`Account ${username.trim()} created`, 'ok')
       } else if (modalMode === 'edit') {
         await api.put(`/api/v1/User/${selectedUser.id}`, {
           username: username.trim(),
@@ -114,12 +115,12 @@ export default function UsersPage({ user: currentUser, notify }) {
           isActive,
           description: description.trim()
         })
-        notify(`User "${username}" updated.`, 'ok')
+        notify(`Changes to ${username.trim()} saved`, 'ok')
       } else if (modalMode === 'password') {
         await api.put(`/api/v1/User/${selectedUser.id}/password`, {
           password
         })
-        notify(`Password reset for "${selectedUser.username}".`, 'ok')
+        notify(`Password of ${selectedUser.username} reset`, 'ok')
       }
       setModalMode(null)
       usersQuery.reload()
@@ -133,29 +134,34 @@ export default function UsersPage({ user: currentUser, notify }) {
   async function handleDeleteUser(u) {
     const confirmed = await confirm({
       title: `Delete user ${u.username}?`,
-      message: 'Their repository permission policies are deleted with them.',
+      message: 'Their access policies are deleted with them. Images they pushed stay in the registry.',
       confirmLabel: 'Delete user'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/User/${u.id}`)
-      notify(`User "${u.username}" deleted.`, 'ok')
+      notify(`Account ${u.username} deleted`, 'ok')
       usersQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
     }
   }
 
+  const filtered = Boolean(query.value.trim())
+  const roleBadge = (u) =>
+    u.userType === 'Admin' ? 'purple' : u.userType === 'Service' ? 'info' : ''
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>Users</h1>
+          <p className="sub">People and service accounts that sign in here or with docker login.</p>
         </div>
         {isAdmin && (
           <button className="primary" onClick={openAddModal}>
             <Icon name="plus" size={15} />
-            Create Account
+            New account
           </button>
         )}
       </div>
@@ -173,9 +179,8 @@ export default function UsersPage({ user: currentUser, notify }) {
           usersQuery.reload()
         }}
         onClear={() => {
-          setSearchBy('0')
           setFilterValue('')
-          setQuery(NO_FILTER)
+          setQuery({ ...NO_FILTER, searchBy })
         }}
       />
 
@@ -184,64 +189,60 @@ export default function UsersPage({ user: currentUser, notify }) {
           <table>
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Username</th>
+                <th>Account</th>
                 <th>Role</th>
                 <th>Status</th>
-                <th>Last Login / Token</th>
-                {isAdmin && <th className="num">Actions</th>}
+                <th>Last active</th>
+                {isAdmin && <th className="num"><span className="visually-hidden">Actions</span></th>}
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !users.length ? (
                 <tr>
-                  <td colSpan={isAdmin ? 6 : 5} className="empty">
+                  <td colSpan={isAdmin ? 5 : 4} className="empty">
                     <span className="spin" /> Loading accounts…
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={isAdmin ? 6 : 5} className="empty">
-                    No users found.
+                  <td colSpan={isAdmin ? 5 : 4} className="empty">
+                    {filtered ? 'No account matches this search.' : 'No accounts yet.'}
                   </td>
                 </tr>
               ) : (
                 users.map((u) => (
                   <tr key={u.id}>
-                    <td className="mono muted">#{u.id}</td>
                     <td>
-                      <b>{u.username}</b>
+                      <div className="cell-title">{u.username}</div>
                       {u.description && <div className="muted user-description">{u.description}</div>}
                     </td>
                     <td>
-                      <span className={`badge ${
-                        u.userType === 'Admin' ? 'accent' : u.userType === 'Service' ? 'purple' : 'info'
-                      }`}>
-                        {u.id === 1 && u.userType === 'Admin' ? 'Root Admin' : u.userType}
+                      <span className={`badge ${roleBadge(u)}`}>
+                        {u.id === 1 && u.userType === 'Admin' ? 'Admin (first)' : u.userType}
                       </span>
                     </td>
                     <td>
-                      <span className={`badge ${u.isActive ? 'ok' : 'err'}`}>
+                      <span className={`status ${u.isActive ? 'ok' : 'off'}`}>
                         {u.isActive ? 'Active' : 'Disabled'}
                       </span>
                     </td>
-                    <td className="muted">{formatDate(u.lastLogin)}</td>
+                    <td className="muted nowrap">{formatDate(u.lastLogin)}</td>
                     {isAdmin && (
                       <td className="num">
                         <div className="actions">
                           {(u.id !== 1 || currentUser?.id === 1) && (
                             <>
-                              <button className="sm" title="Edit user" onClick={() => openEditModal(u)}>
-                                <Icon name="edit" size={13} /> Edit
+                              <button className="ghost icon-btn sm" aria-label={`Edit ${u.username}`} title="Edit" onClick={() => openEditModal(u)}>
+                                <Icon name="edit" size={14} />
                               </button>
-                              <button className="sm" title="Reset password" onClick={() => openPasswordModal(u)}>
-                                <Icon name="key" size={13} /> Password
+                              <button className="ghost icon-btn sm" aria-label={`Reset the password of ${u.username}`} title="Reset password" onClick={() => openPasswordModal(u)}>
+                                <Icon name="key" size={14} />
                               </button>
                             </>
                           )}
                           {u.id !== currentUser?.id && u.id !== 1 && (
-                            <button className="danger sm" aria-label={`Delete user ${u.username}`} title="Delete user" onClick={() => handleDeleteUser(u)}>
-                              <Icon name="trash" size={13} />
+                            <button className="ghost danger icon-btn sm" aria-label={`Delete user ${u.username}`} title="Delete" onClick={() => handleDeleteUser(u)}>
+                              <Icon name="trash" size={14} />
                             </button>
                           )}
                         </div>
@@ -267,17 +268,17 @@ export default function UsersPage({ user: currentUser, notify }) {
         <Modal
           title={
             modalMode === 'add'
-              ? 'Create User / Service Account'
+              ? 'New account'
               : modalMode === 'edit'
-                ? `Edit Account: ${selectedUser?.username}`
-                : `Reset Password: ${selectedUser?.username}`
+                ? `Edit ${selectedUser?.username}`
+                : `Reset the password of ${selectedUser?.username}`
           }
           onClose={() => setModalMode(null)}
           onSubmit={handleSubmit}
         >
           {modalMode === 'password' ? (
             <label className="field">
-              New Password
+              New password
               <input
                 type="password"
                 required
@@ -286,11 +287,8 @@ export default function UsersPage({ user: currentUser, notify }) {
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter new password…"
               />
-              <span className="field-hint">
-                Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-              </span>
+              <span className="field-hint">{PASSWORD_HINT}</span>
             </label>
           ) : (
             <>
@@ -300,7 +298,9 @@ export default function UsersPage({ user: currentUser, notify }) {
                   <input
                     type="text"
                     required
+                    data-autofocus
                     autoComplete="off"
+                    spellCheck={false}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="ci-deployer"
@@ -321,13 +321,13 @@ export default function UsersPage({ user: currentUser, notify }) {
               </div>
 
               <label className="field">
-                Description <span className="field-optional">(optional)</span>
+                <span>Description <span className="field-optional">(optional)</span></span>
                 <textarea
                   rows={2}
                   maxLength={500}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Who or what this account is for, e.g. CI deployer for team-a"
+                  placeholder="Who or what it is for, for example the CI deployer of team-a"
                 />
               </label>
 
@@ -342,9 +342,7 @@ export default function UsersPage({ user: currentUser, notify }) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                  <span className="field-hint">
-                    Must be 8–64 characters with uppercase, lowercase, number, and symbol.
-                  </span>
+                  <span className="field-hint">{PASSWORD_HINT}</span>
                 </label>
               )}
 
@@ -356,7 +354,7 @@ export default function UsersPage({ user: currentUser, notify }) {
                     disabled={selectedUser?.id === 1 || selectedUser?.id === currentUser?.id}
                     onChange={(e) => setIsActive(e.target.checked)}
                   />
-                  <span>Account is Active (allowed to authenticate)</span>
+                  <span>Active: can sign in here and with docker login</span>
                 </label>
               )}
             </>
@@ -367,7 +365,7 @@ export default function UsersPage({ user: currentUser, notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : 'Save'}
+              {saving ? <span className="spin" /> : modalMode === 'add' ? 'Create account' : modalMode === 'edit' ? 'Save changes' : 'Reset password'}
             </button>
           </div>
         </Modal>

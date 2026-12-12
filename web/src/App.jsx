@@ -17,21 +17,31 @@ export default function App() {
   const [user, setUser] = useState(() => loadSession())
   const [route, setRoute] = useState(() => window.location.hash.slice(1) || '/')
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [theme, setTheme] = useState(() => localStorage.getItem('mobyguard_theme') || 'dark')
+  // Until the user picks a theme, follow the operating system's light or dark setting.
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem('mobyguard_theme') || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+  )
   const [toasts, setToasts] = useState([])
 
+  function dismissToast(id) {
+    setToasts((prev) => prev.filter((t) => t.id !== id))
+  }
+
+  // Errors stay twice as long as confirmations: they usually say what to fix.
   function notify(message, type = 'info') {
     const id = Date.now() + Math.random()
     setToasts((prev) => [...prev, { id, message, type }])
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 3800)
+    setTimeout(() => dismissToast(id), type === 'err' ? 8000 : 4000)
   }
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('mobyguard_theme', theme)
   }, [theme])
+
+  function chooseTheme(next) {
+    localStorage.setItem('mobyguard_theme', next)
+    setTheme(next)
+  }
 
   useEffect(() => {
     let iconLink = document.querySelector("link[rel='icon']")
@@ -46,17 +56,17 @@ export default function App() {
     }
 
     if (!user || setupRequired) {
-      document.title = setupRequired ? 'Setup Admin | MobyGuard' : 'Sign In | MobyGuard'
+      document.title = setupRequired ? 'Set up | MobyGuard' : 'Sign in | MobyGuard'
       return
     }
     const titles = {
-      '/': 'Images & Tags | MobyGuard',
-      '/retention': 'Retention Policies | MobyGuard',
-      '/webhooks': 'Webhooks | MobyGuard',
-      '/permissions': 'Policies | MobyGuard',
+      '/': 'Images | MobyGuard',
+      '/retention': 'Retention policies | MobyGuard',
+      '/webhooks': 'Notifications | MobyGuard',
+      '/permissions': 'Access policies | MobyGuard',
       '/users': 'Users | MobyGuard',
-      '/audit': 'Audit Logs | MobyGuard',
-      '/profile': 'My Account | MobyGuard'
+      '/audit': 'Audit log | MobyGuard',
+      '/profile': 'My account | MobyGuard'
     }
     const matched = Object.keys(titles).find((p) => p !== '/' && route.startsWith(p))
     document.title = titles[matched] || titles['/'] || 'MobyGuard'
@@ -139,7 +149,7 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
           notify={notify}
         />
-        <ToastStack toasts={toasts} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     )
   }
@@ -148,23 +158,23 @@ export default function App() {
 
   const navItems = [
     { section: 'Registry' },
-    { path: '/', label: 'Images & Tags', icon: 'box' },
+    { path: '/', label: 'Images', icon: 'box' },
     ...(isAdmin
       ? [
-          { path: '/retention', label: 'Retention Policies', icon: 'layers' },
-          { path: '/webhooks', label: 'Webhooks', icon: 'bell' }
+          { path: '/retention', label: 'Retention policies', icon: 'layers' },
+          { path: '/webhooks', label: 'Notifications', icon: 'bell' }
         ]
       : []),
-    { section: 'Access Control' },
-    { path: '/permissions', label: 'Policies', icon: 'shield' },
+    { section: 'Access control' },
+    { path: '/permissions', label: isAdmin ? 'Access policies' : 'My access', icon: 'shield' },
     ...(isAdmin
       ? [
           { path: '/users', label: 'Users', icon: 'users' },
-          { path: '/audit', label: 'Audit Logs', icon: 'logs' }
+          { path: '/audit', label: 'Audit log', icon: 'logs' }
         ]
       : []),
     { section: 'Account' },
-    { path: '/profile', label: 'My Account', icon: 'user' }
+    { path: '/profile', label: 'My account', icon: 'user' }
   ]
 
   let PageComponent = RegistryPage
@@ -203,6 +213,7 @@ export default function App() {
                 key={item.path}
                 href={`#${item.path}`}
                 className={route === item.path ? 'active' : ''}
+                aria-current={route === item.path ? 'page' : undefined}
                 onClick={() => setSidebarOpen(false)}
               >
                 <Icon name={item.icon} size={17} />
@@ -220,16 +231,16 @@ export default function App() {
           </div>
           <button
             className="ghost icon-btn sm"
-            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
+            title={theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
+            onClick={() => chooseTheme(theme === 'dark' ? 'light' : 'dark')}
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />
           </button>
           <button
             className="ghost icon-btn sm"
-            aria-label="Sign Out"
-            title="Sign Out"
+            aria-label="Sign out"
+            title="Sign out"
             onClick={handleLogout}
           >
             <Icon name="logout" size={15} />
@@ -248,7 +259,7 @@ export default function App() {
           <button
             type="button"
             className="ghost icon-btn sm"
-            aria-label="Toggle navigation"
+            aria-label={sidebarOpen ? 'Close the menu' : 'Open the menu'}
             aria-expanded={sidebarOpen}
             onClick={() => setSidebarOpen((prev) => !prev)}
           >
@@ -263,18 +274,21 @@ export default function App() {
         </footer>
       </main>
 
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }
 
-function ToastStack({ toasts }) {
-  if (!toasts.length) return null
+// Confirmations are announced politely; errors interrupt, because they usually need action.
+function ToastStack({ toasts, onDismiss }) {
   return (
-    <div className="toast-stack" role="status" aria-live="polite">
+    <div className="toast-stack">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.type}`}>
+        <div key={t.id} className={`toast ${t.type}`} role={t.type === 'err' ? 'alert' : 'status'}>
           <span>{t.message}</span>
+          <button type="button" className="ghost icon-btn sm" aria-label="Dismiss" onClick={() => onDismiss(t.id)}>
+            <Icon name="close" size={14} />
+          </button>
         </div>
       ))}
     </div>

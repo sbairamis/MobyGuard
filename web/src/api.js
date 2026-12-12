@@ -129,9 +129,10 @@ export const PULL_COUNT_HINT =
   'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
   'A pull that finds the image already up to date, and update checks, are not counted.'
 
-export function formatDate(iso) {
+// Dates read like "12 Dec 2026, 06:38" in the browser's language; the audit log adds seconds.
+export function formatDate(iso, { seconds = false } = {}) {
   if (!iso) return '—'
   const d = new Date(iso)
   if (isNaN(d.getTime()) || d.getFullYear() <= 1971) return 'Never'
-  return d.toLocaleString()
+  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: seconds ? 'medium' : 'short' })
 }

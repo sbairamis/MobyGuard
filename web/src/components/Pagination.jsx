@@ -1,21 +1,25 @@
-/** Previous / Next paging under a table, with "Page 2 of 5 (87 accounts)". Hidden when everything fits on one page. */
+/** "Showing 16–24 of 24 accounts" under a table, with Previous / Next when the list has more than one page. */
 export default function Pagination({ page, pageSize, total, noun, onPageChange }) {
+  if (total <= 0) return null
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
-  if (totalPages <= 1) return null
+  const first = (page - 1) * pageSize + 1
+  const last = Math.min(total, page * pageSize)
 
   return (
     <div className="pagination-bar">
       <span className="muted pagination-summary">
-        Page {page} of {totalPages} ({total} {noun})
+        {totalPages > 1 ? `Showing ${first}–${last} of ${total} ${noun}` : `${total} ${noun}`}
       </span>
-      <div className="row pagination-buttons">
-        <button className="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-          Previous
-        </button>
-        <button className="sm" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
-          Next
-        </button>
-      </div>
+      {totalPages > 1 && (
+        <nav className="row pagination-buttons" aria-label="Pages">
+          <button className="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+            Previous
+          </button>
+          <button className="sm" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
+            Next
+          </button>
+        </nav>
+      )}
     </div>
   )
 }
