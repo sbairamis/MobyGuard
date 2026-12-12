@@ -507,7 +507,7 @@ public class RetentionPolicyRepository(
         out string normalizedProtected)
     {
         normalizedName = dto.Name?.Trim() ?? string.Empty;
-        normalizedPattern = dto.RepositoryPattern?.Trim().ToLowerInvariant() ?? string.Empty;
+        normalizedPattern = string.Empty;
         var protectedPatterns = RetentionRules.ParseProtectedPatterns(dto.ProtectedTagPatterns);
         normalizedProtected = string.Join(",", protectedPatterns);
 
@@ -522,7 +522,8 @@ public class RetentionPolicyRepository(
             return ResponseMessages.InvalidRetentionPolicyRule;
         }
 
-        if (!RepositoryPatterns.IsValidPattern(normalizedPattern))
+        // One pattern or several separated by commas, stored sorted and comma-joined like access policies.
+        if (!RepositoryPatterns.TryNormalizeRepositoryPatterns(dto.RepositoryPattern, null, out _, out normalizedPattern))
         {
             return ResponseMessages.InvalidRepositoryPattern;
         }

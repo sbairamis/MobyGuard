@@ -154,6 +154,31 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
+    public async Task RepositoryPatterns_SeveralCanBeGiven_AreStoredSorted_AndARunCoversEachOfThem()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Commas or semicolons separate patterns; case and repeats do not matter.
+        var oneTeam = await CreatePolicyAsync(
+            adminClient, "One team", keepLastCount: 1, repositoryPattern: "team-a/demo-app; OPS/*, team-a/demo-app");
+        Assert.Equal("ops/*,team-a/demo-app", oneTeam.RepositoryPattern);
+        Assert.Equal(1, (await RunPolicyAsync(adminClient, oneTeam.Id, dryRun: true)).MatchedRepositoriesCount);
+
+        var bothTeams = await CreatePolicyAsync(
+            adminClient, "Both teams", keepLastCount: 1, repositoryPattern: "team-b/*,team-a/demo-app");
+        Assert.Equal(2, (await RunPolicyAsync(adminClient, bothTeams.Id, dryRun: true)).MatchedRepositoriesCount);
+
+        // One invalid pattern rejects the whole list.
+        var badRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/RetentionPolicy",
+            new SaveRetentionPolicyDto { Name = "One bad pattern", RepositoryPattern = "team-a/demo-app, team a/web", KeepLastCount = 1 },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+        var badProblem = await badRes.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ResponseMessages.InvalidRepositoryPattern, badProblem!.Detail);
+    }
+
+    [Fact]
     public async Task ExecutePolicy_DryRunAndLive_EnforcesProtectedTags_KeepLastCount_AndSharedDigestSafety()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);

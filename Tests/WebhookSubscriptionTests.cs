@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
@@ -9,6 +10,7 @@ using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Helpers;
 using MobyGuard.Pagination;
+using MobyGuard.Services;
 
 namespace Tests;
 
@@ -116,6 +118,76 @@ public class WebhookSubscriptionTests : IClassFixture<CustomWebApplicationFactor
             l.Description == nameof(AuditLogEnums.Description.Webhook_Deleted)
             && l.Username == "Admin"
             && l.Target == "DevOps Discord Alerts");
+    }
+
+    [Fact]
+    public async Task RepositoryPatterns_ChannelsTakeSeveral_AndARetentionRunReachesChannelsCoveringAnyOfItsPatterns()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        async Task<WebhookSubscriptionDto> AddChannelAsync(string name, string pattern)
+        {
+            var res = await adminClient.PostAsJsonAsync(
+                "/api/v1/WebhookSubscription",
+                new SaveWebhookSubscriptionDto
+                {
+                    Name = name,
+                    Provider = "Slack",
+                    TargetUrl = $"https://hooks.slack.com/services/T1/B1/{name}",
+                    RepositoryPattern = pattern,
+                    NotifyOnPush = true,
+                    NotifyOnDelete = true,
+                    NotifyOnRetention = true,
+                    IsEnabled = true
+                },
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+            var created = await res.Content.ReadFromJsonAsync<WebhookSubscriptionDto>(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.NotNull(created);
+            return created;
+        }
+
+        // Commas or semicolons separate patterns; case and repeats do not matter.
+        var several = await AddChannelAsync("several", "team-a/api, CI/*;team-a/api");
+        Assert.Equal("ci/*,team-a/api", several.RepositoryPattern);
+        await AddChannelAsync("namespace", "team-a/*");
+        await AddChannelAsync("one-repo", "team-a/api");
+        await AddChannelAsync("other-team", "ops/*");
+        await AddChannelAsync("everything", "*");
+
+        // One invalid pattern rejects the whole list.
+        var badRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/WebhookSubscription",
+            new SaveWebhookSubscriptionDto
+            {
+                Name = "bad",
+                Provider = "Slack",
+                TargetUrl = "https://hooks.slack.com/services/T1/B1/bad",
+                RepositoryPattern = "team-a/api, team a/web",
+                NotifyOnPush = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.BadRequest, badRes.StatusCode);
+        var badProblem = await badRes.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ResponseMessages.InvalidRepositoryPattern, badProblem!.Detail);
+
+        using var scope = _factory.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<OutboundWebhookDispatcher>();
+        string[] Notified() => _factory.OutboundWebhookHandler.ReceivedRequests
+            .Select(r => r.Url[(r.Url.LastIndexOf('/') + 1)..])
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        // A push to one repository reaches every channel that covers it.
+        _factory.OutboundWebhookHandler.Reset();
+        Assert.Equal(4, await dispatcher.DispatchEventAsync("push", "admin", "team-a/api", "latest"));
+        Assert.Equal(["everything", "namespace", "one-repo", "several"], Notified());
+
+        // A retention run names its policy's patterns. A channel hears about it when it covers any of them;
+        // a channel for one repository does not cover a whole namespace.
+        _factory.OutboundWebhookHandler.Reset();
+        Assert.Equal(3, await dispatcher.DispatchEventAsync("retention", "admin", "ci/*,team-a/*", "policy 'x' deleted 0 tag(s)"));
+        Assert.Equal(["everything", "namespace", "several"], Notified());
     }
 
     [Fact]
