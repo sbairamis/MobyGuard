@@ -23,6 +23,8 @@ public partial class UserRepository(
     IHttpContextAccessor httpContextAccessor,
     SessionService sessionService,
     CredentialVerifier credentialVerifier,
+    SignInLockout lockout,
+    KnownClientService knownClients,
     PasswordHasher passwordHasher,
     SetupTokenService setupTokenService,
     AuditService audit,
@@ -200,8 +202,6 @@ public partial class UserRepository(
             {
                 return Result<LoginResponseDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.ServiceAccountCannotLogin);
             }
-
-            sessionService.ClearUserLoginRetries(account.Id, clientAddress);
 
             user.LastLogin = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -488,7 +488,7 @@ public partial class UserRepository(
 
             // Saving an account always lifts its login lockouts. Changes that affect its access also end its
             // sessions; only that is conditional, on what the admin changed.
-            sessionService.ClearAllUserLoginRetries(id);
+            lockout.Clear(user.Username);
             if (shouldInvalidateSessions)
             {
                 sessionService.DeleteUserEntries(id);
@@ -666,10 +666,13 @@ public partial class UserRepository(
         await context.SaveChangesAsync();
 
         sessionService.DeleteUserEntries(user.Id);
+        lockout.Clear(user.Username);
     }
 
     private async Task IssueAuthCookie(int userId, string username, string role)
     {
+        await knownClients.RememberDeviceAsync(userId);
+
         var jti = Guid.NewGuid().ToString("N");
         var sessionExpiry = TimeSpan.FromDays(Variables.SessionExpiryDays);
 

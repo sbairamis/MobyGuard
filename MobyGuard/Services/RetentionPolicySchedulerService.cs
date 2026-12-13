@@ -1,3 +1,4 @@
+using MobyGuard.Auth;
 using MobyGuard.Repos;
 
 namespace MobyGuard.Services;
@@ -59,6 +60,7 @@ public class RetentionPolicySchedulerService(
         {
             var auditLogRepository = scope.ServiceProvider.GetRequiredService<AuditLogRepository>();
             purgedCount = await auditLogRepository.PurgeExpiredLogsAsync(stoppingToken);
+            await scope.ServiceProvider.GetRequiredService<KnownClientService>().PurgeExpiredAsync(stoppingToken);
             _nextAuditLogPurgeUtc = utcNow.Add(AuditLogPurgeInterval);
 
             if (purgedCount > 0)

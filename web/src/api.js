@@ -4,7 +4,7 @@ const ERROR_MESSAGES = {
   _invalidCredentials: 'Invalid username or password.',
   _userIsInactive: 'This account has been deactivated.',
   _serviceAccountCannotLogin: 'Service accounts can only authenticate via Docker CLI (/api/v1/Token), not the web UI.',
-  _tooManyRequests: 'Too many failed login attempts. Please wait 30 minutes.',
+  _tooManyRequests: 'Too many failed sign-in attempts. Please wait and try again. The wait gets longer with each failed attempt, up to 30 minutes.',
   _userNotFound: 'User not found.',
   _userAlreadyExists: 'A user with that username already exists.',
   _invalidUserDescription: 'The description can be at most 500 characters.',

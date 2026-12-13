@@ -78,6 +78,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         File.WriteAllText(_keyPath, ecdsa.ExportPkcs8PrivateKeyPem());
     }
 
+    public TestClock Clock { get; } = new();
     public FakeDockerRegistryHandler RegistryHandler { get; } = new();
     public FakeOutboundWebhookHandler OutboundWebhookHandler { get; } = new();
 
@@ -91,6 +92,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     public async Task ResetDatabaseAsync()
     {
         DatabaseFaults.Clear();
+        Clock.Reset();
 
         // Let the previous test's notifications finish, so they neither land in this test nor write to a reset database.
         await WaitForOutboundWebhooksAsync();
@@ -191,6 +193,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         builder.ConfigureTestServices(services =>
         {
+            services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<IStartupFilter>(new TestClientAddressStartupFilter());
 
             services.RemoveAll(typeof(DbContextOptions<DatabaseContext>));

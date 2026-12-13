@@ -105,6 +105,8 @@ builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<PasswordCheckLimiter>();
+builder.Services.AddSingleton<SignInLockout>();
+builder.Services.AddScoped<KnownClientService>();
 builder.Services.AddScoped<CredentialVerifier>();
 builder.Services.AddSingleton<RegistryEventAuthenticator>();
 

@@ -15,7 +15,6 @@ public class TokenRepository(
     DatabaseContext context,
     RegistryTokenSigner tokenSigner,
     CredentialVerifier credentialVerifier,
-    SessionService sessionService,
     AuditService audit)
 {
     public async Task<Result<RegistryTokenResponseDto>> IssueToken(
@@ -40,8 +39,6 @@ public class TokenRepository(
         {
             return Result<RegistryTokenResponseDto>.Failure(verified.Status, verified.ResponseMessage);
         }
-
-        sessionService.ClearUserLoginRetries(user.Id, clientAddress);
 
         var isAdmin = string.Equals(user.UserType?.Type, Roles.Admin, StringComparison.OrdinalIgnoreCase);
 

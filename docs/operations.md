@@ -16,6 +16,24 @@ MobyGuard adds the pepper to all existing accounts at the next start, and passwo
 - **It cannot be changed or removed.** MobyGuard refuses to start when the pepper is missing or different.
 - **Delete older database backups** once you no longer need them. They contain hashes without the pepper.
 
+## Sign-in lockouts
+
+MobyGuard counts failed sign-ins per account, whatever address they come from. The fifth failure locks the account for one
+second, and each further failure doubles the time, up to 30 minutes. The count is forgotten after one hour without
+failures. Sending the same wrong password again does not count.
+
+Clients that signed in to the account during the last 30 days have their own count, so that somebody else's failures do
+not lock them out:
+
+- A browser is recognized by a cookie, also after its address changed.
+- `docker login`, `docker pull` and `docker push` are recognized by their network: the /24 range of an IPv4 address or the
+  /64 range of an IPv6 address.
+
+A new client has to wait while the account is locked, even with the correct password. An administrator can lift the
+lockout by saving the account or resetting its password.
+
+Independently of the account, an address with 50 failed sign-ins is refused for 30 minutes.
+
 ## Reclaiming storage
 
 Deleting an image, by hand or through a retention policy, removes only its manifest. The registry's garbage collector
