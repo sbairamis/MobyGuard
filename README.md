@@ -35,7 +35,7 @@ platform such as Harbor.
 - **Notifications.** Send push, delete and retention events to Slack, Discord or Microsoft Teams.
 - **Accounts.** Administrator, user and service accounts for CI pipelines, each with an optional description.
 - **Audit log.** Sign-ins, token requests, pushes, pulls, deletes and administrative changes, with client IP addresses.
-- **Security.** PBKDF2 password hashing, a breached-password list, sign-in lockouts and HttpOnly session cookies.
+- **Security.** PBKDF2 password hashing with an optional pepper, a breached-password list, sign-in lockouts and HttpOnly session cookies.
 
 ## How it works
 
@@ -116,6 +116,7 @@ services:
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
+      PasswordOptions__Pepper: ${PASSWORD_PEPPER:-}
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
     read_only: true
     tmpfs:
@@ -180,9 +181,26 @@ Open `http://localhost:8080` (or your HTTPS address), enter the token, and creat
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_URL` | `http://registry:5000` | Address MobyGuard uses to reach the registry. |
 | `REGISTRY_WEBHOOK_SECRET` | empty | Shared secret for registry events. Events are refused while it is empty. |
+| `PASSWORD_PEPPER` | empty | Secret added to every stored password hash, at least 32 characters. See [Password pepper](#password-pepper) before setting it. |
 
 MobyGuard listens on port 8080, the ASP.NET Core default in containers. Set `ASPNETCORE_HTTP_PORTS` to change it.
 To run MobyGuard without Docker Compose, start from [`appsettings.example.json`](MobyGuard/appsettings.example.json).
+
+### Password pepper
+
+Passwords are stored as salted PBKDF2 hashes. With a pepper, a secret kept outside the database, somebody who gets
+only a copy of the database cannot test password guesses against it. Generate one and add it to `.env`:
+
+```bash
+echo "PASSWORD_PEPPER=$(openssl rand -hex 32)" >> .env
+```
+
+On the next start MobyGuard adds the pepper to all existing accounts. Nobody has to change a password.
+
+- **Back it up, separately from the database.** Without the pepper no password can be checked and nobody can sign in.
+- **It cannot be changed or removed afterwards.** MobyGuard refuses to start when the pepper is missing or different.
+- **Back up the database before setting it.** Older versions of MobyGuard cannot check peppered passwords.
+- Database backups from before contain hashes without the pepper. Delete them once you no longer need them.
 
 ## Reverse proxy and TLS
 

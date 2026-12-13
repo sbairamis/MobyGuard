@@ -23,6 +23,7 @@ public partial class UserRepository(
     IHttpContextAccessor httpContextAccessor,
     SessionService sessionService,
     CredentialVerifier credentialVerifier,
+    PasswordHasher passwordHasher,
     SetupTokenService setupTokenService,
     AuditService audit,
     TimeProvider timeProvider)
@@ -140,7 +141,7 @@ public partial class UserRepository(
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = PasswordHasher.Hash(dto.Password, salt),
+                Password = passwordHasher.Hash(dto.Password, salt),
                 Salt = salt,
                 IsActive = true,
                 UserTypeId = adminType.Id,
@@ -352,7 +353,7 @@ public partial class UserRepository(
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = PasswordHasher.Hash(addUserDto.Password, salt),
+                Password = passwordHasher.Hash(addUserDto.Password, salt),
                 Salt = salt,
                 IsActive = true,
                 Description = description,
@@ -518,7 +519,7 @@ public partial class UserRepository(
         }
 
         if (string.IsNullOrEmpty(changePasswordDto.CurrentPassword)
-            || !PasswordHasher.Verify(changePasswordDto.CurrentPassword, user.Salt, user.Password))
+            || !passwordHasher.Verify(changePasswordDto.CurrentPassword, user.Salt, user.Password))
         {
             return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidCurrentPassword);
         }
@@ -661,10 +662,10 @@ public partial class UserRepository(
         return Result.Success();
     }
 
-    private static (string Hash, string Salt) HashNewPassword(string password)
+    private (string Hash, string Salt) HashNewPassword(string password)
     {
         var salt = PasswordHasher.GenerateSalt();
-        return (PasswordHasher.Hash(password, salt), salt);
+        return (passwordHasher.Hash(password, salt), salt);
     }
 
     /// <summary>Stores a new password and ends every session of the account. Requires <see cref="UserMutationLock"/>.</summary>
