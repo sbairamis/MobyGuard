@@ -186,7 +186,7 @@ Open `http://localhost:8080` (or your HTTPS address), enter the token, and creat
 MobyGuard listens on port 8080, the ASP.NET Core default in containers. Set `ASPNETCORE_HTTP_PORTS` to change it.
 To run MobyGuard without Docker Compose, start from [`appsettings.example.json`](MobyGuard/appsettings.example.json).
 
-### Upgrading from v2.0.0 or older
+### Upgrading from v2.2.0 or older
 
 On its first start, this version converts the stored password hashes to the
 [PHC string format](https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md), which records how each hash

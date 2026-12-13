@@ -206,7 +206,7 @@ public class PasswordHashTests : IClassFixture<CustomWebApplicationFactory>, IAs
             new LoginUserDto { Username = username, Password = password },
             TestContext.Current.CancellationToken);
 
-    /// <summary>Stores a hash the way v1.1.0 to v2.0.0 did, with the salt in its own column.</summary>
+    /// <summary>Stores a hash the way v1.1.0 to v2.2.0 did, with the salt in its own column.</summary>
     private async Task StoreOldHashAsync(string username, string password)
     {
         var salt = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
