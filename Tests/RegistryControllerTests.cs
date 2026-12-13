@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
 using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
@@ -369,6 +371,25 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
             TestContext.Current.CancellationToken);
         Assert.NotNull(auditLogs);
         Assert.Single(auditLogs.Data, l => l.Username == "attacker" && l.Actions == "push");
+    }
+
+    [Fact]
+    public async Task ReceiveWebhookEvents_ChecksTheSecretBeforeReadingTheBody()
+    {
+        var client = _factory.CreateClient();
+
+        Task<HttpResponseMessage> SendUnreadableBodyAsync() => client.PostAsync(
+            "/api/v1/Registry/events",
+            new StringContent("{ not json", Encoding.UTF8, "application/json"),
+            TestContext.Current.CancellationToken);
+
+        var anonymous = await SendUnreadableBodyAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        var problem = await anonymous.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ResponseMessages.InvalidCredentials, problem!.Detail);
+
+        client.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendUnreadableBodyAsync()).StatusCode);
     }
 
     [Fact]
