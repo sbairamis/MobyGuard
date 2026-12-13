@@ -261,7 +261,7 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
-    public async Task GetToken_ManyFailuresFromOneAddress_RefuseTheAddress_ButNotAccountsThatSignedInFromIt()
+    public async Task GetToken_ManyFailuresFromOneAddress_RefuseTheAddress_ButNotSignInsThatWorkedFromItBefore()
     {
         const string sharedAddress = "203.0.113.60";
         Task<HttpResponseMessage> GetTokenAsync(string username, string password, string address)
@@ -275,9 +275,10 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
             Assert.Equal(HttpStatusCode.Unauthorized, (await GetTokenAsync($"guess-{i}", "wrong", sharedAddress)).StatusCode);
         }
 
-        // Existing and unknown names get the same answer.
+        // Existing and unknown names get the same answer, also the name that is let through with its password.
         Assert.Equal(HttpStatusCode.TooManyRequests, (await GetTokenAsync("another-guess", "wrong", sharedAddress)).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await GetTokenAsync("User", "user", sharedAddress)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetTokenAsync("Service", "wrong", sharedAddress)).StatusCode);
 
         Assert.Equal(HttpStatusCode.OK, (await GetTokenAsync("Service", "service", sharedAddress)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await GetTokenAsync("User", "user", "203.0.113.61")).StatusCode);
@@ -289,12 +290,12 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
         using var limiter = new PasswordCheckLimiter(processorCount: 4);
         var busy = IPAddress.Parse("203.0.113.70");
 
-        var first = await limiter.WaitForTurnAsync(busy);
-        using var second = await limiter.WaitForTurnAsync(busy);
-        var third = limiter.WaitForTurnAsync(busy).AsTask();
+        var first = await limiter.WaitForTurnAsync(busy, knownSignIn: true);
+        using var second = await limiter.WaitForTurnAsync(busy, knownSignIn: true);
+        var third = limiter.WaitForTurnAsync(busy, knownSignIn: true).AsTask();
         Assert.False(third.IsCompleted);
 
-        using (var other = await limiter.WaitForTurnAsync(IPAddress.Parse("203.0.113.71")).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken))
+        using (var other = await limiter.WaitForTurnAsync(IPAddress.Parse("203.0.113.71"), knownSignIn: true).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken))
         {
             Assert.True(other.IsAcquired);
         }
@@ -302,6 +303,24 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
         first.Dispose();
         using var afterWaiting = await third.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(afterWaiting.IsAcquired);
+    }
+
+    [Fact]
+    public async Task PasswordChecks_OfNewSignInsFromManyAddresses_AreBounded_AndDoNotHoldUpKnownSignIns()
+    {
+        using var limiter = new PasswordCheckLimiter(processorCount: 4);
+
+        // One check from each address, as in a flood that changes its address every time.
+        var flood = Enumerable.Range(0, 2 + PasswordCheckLimiter.MaxWaiting)
+            .Select(i => limiter.WaitForTurnAsync(new IPAddress([10, 0, (byte)(i / 256), (byte)(i % 256)]), knownSignIn: false).AsTask())
+            .ToList();
+        Assert.Equal(2, flood.Count(check => check.IsCompleted));
+
+        using var oneTooMany = await limiter.WaitForTurnAsync(IPAddress.Parse("203.0.113.80"), knownSignIn: false);
+        Assert.False(oneTooMany.IsAcquired);
+
+        using var known = await limiter.WaitForTurnAsync(IPAddress.Parse("203.0.113.81"), knownSignIn: true);
+        Assert.True(known.IsAcquired);
     }
 
     [Fact]

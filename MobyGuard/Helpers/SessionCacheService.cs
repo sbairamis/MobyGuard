@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -15,6 +16,8 @@ namespace MobyGuard.Helpers;
 public sealed class SessionCacheService(IMemoryCache cache)
 {
     private static readonly TimeSpan RetryWindow = TimeSpan.FromMinutes(Variables.LoginRetriesExpiryMinutes);
+
+    private readonly byte[] _knownSignInKey = RandomNumberGenerator.GetBytes(32);
 
     private readonly ConcurrentDictionary<int, CancellationTokenSource> _tokenCancellationSources = new();
     private readonly ConcurrentDictionary<int, CancellationTokenSource> _attemptCancellationSources = new();
@@ -136,30 +139,44 @@ public sealed class SessionCacheService(IMemoryCache cache)
         }
     }
 
-    /// <summary>Records that this name signed in from this address; see <see cref="IsLockedClient"/>.</summary>
-    public void RememberSignIn(string username, IPAddress? clientAddress)
-    {
-        cache.Set(BuildKnownSignInKey(username, clientAddress), true, TimeSpan.FromDays(Variables.SessionExpiryDays));
-    }
-
-    /// <summary>
-    /// Whether the address had too many failed sign-ins to try this name. Names that signed in from the address
-    /// recently are exempt: several people and CI jobs can share one address, and somebody else's failures must not
-    /// stop them. The limit per account still applies to those names.
-    /// </summary>
-    public bool IsLockedClient(string? username, IPAddress? clientAddress)
+    /// <summary>Whether the address had too many failed sign-ins, whatever names it used.</summary>
+    public bool IsLockedClient(IPAddress? clientAddress)
     {
         lock (_retryLock)
         {
-            if (!cache.TryGetValue(BuildClientFailuresKey(clientAddress), out int failures)
-                || failures < Variables.LoginMaxFailuresPerClient)
-            {
-                return false;
-            }
+            return cache.TryGetValue(BuildClientFailuresKey(clientAddress), out int failures)
+                   && failures >= Variables.LoginMaxFailuresPerClient;
         }
-
-        return !cache.TryGetValue(BuildKnownSignInKey(username, clientAddress), out _);
     }
+
+    /// <summary>Records that this name and password signed in from this address; see <see cref="IsKnownSignIn"/>.</summary>
+    public void RememberSignIn(string username, string password, IPAddress? clientAddress)
+    {
+        cache.Set(
+            BuildKnownSignInKey(username, clientAddress),
+            FingerprintSignIn(username, password),
+            TimeSpan.FromDays(Variables.SessionExpiryDays));
+    }
+
+    /// <summary>
+    /// Whether this name and password probably signed in from this address recently. It only decides who is let
+    /// through to the real password check. The password is part of it so that a client without the password cannot
+    /// find out which names signed in from its address.
+    /// </summary>
+    public bool IsKnownSignIn(string username, string password, IPAddress? clientAddress)
+    {
+        var fingerprint = FingerprintSignIn(username, password);
+
+        return cache.TryGetValue(BuildKnownSignInKey(username, clientAddress), out ushort known) && known == fingerprint;
+    }
+
+    /// <summary>
+    /// Only 16 bits are kept: one wrong password in 65,536 also matches, which is harmless here and makes the value
+    /// useless for recovering the password from a copy of the memory.
+    /// </summary>
+    private ushort FingerprintSignIn(string username, string password)
+        => BinaryPrimitives.ReadUInt16LittleEndian(
+            HMACSHA256.HashData(_knownSignInKey, Encoding.UTF8.GetBytes($"{username}\0{password}")));
 
     public void ClearAllUserLoginRetries(int userId)
     {
@@ -265,12 +282,13 @@ public sealed class SessionCacheService(IMemoryCache cache)
 
     /// <summary>
     /// The name is whatever an anonymous client sent, and a key can stay in memory for the whole retry window, so
-    /// keys hold a hash of the name: their size does not depend on the request.
+    /// keys hold a hash of the name: their size does not depend on the request. The name is taken exactly as sent,
+    /// as the account lookup does. If "Alice" and "alice" shared a count here, the sixth attempt would be answered
+    /// differently for a name that has an account.
     /// </summary>
     private static string HashName(string? username)
     {
-        var normalizedName = (username ?? string.Empty).Trim().ToLowerInvariant();
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(username ?? string.Empty)));
     }
 
     /// <summary>Identifies the client behind an address. An IPv6 client controls a whole /64 network.</summary>

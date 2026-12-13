@@ -52,14 +52,19 @@ public class SessionService(SessionCacheService cacheService)
         cacheService.IncreaseClientLoginFailures(clientAddress);
     }
 
-    public void RememberSignIn(string username, IPAddress? clientAddress)
+    public bool IsLockedClient(IPAddress? clientAddress)
     {
-        cacheService.RememberSignIn(username, clientAddress);
+        return cacheService.IsLockedClient(clientAddress);
     }
 
-    public bool IsLockedClient(string? username, IPAddress? clientAddress)
+    public void RememberSignIn(string username, string password, IPAddress? clientAddress)
     {
-        return cacheService.IsLockedClient(username, clientAddress);
+        cacheService.RememberSignIn(username, password, clientAddress);
+    }
+
+    public bool IsKnownSignIn(string username, string password, IPAddress? clientAddress)
+    {
+        return cacheService.IsKnownSignIn(username, password, clientAddress);
     }
 
     public void ClearAllUserLoginRetries(int userId)

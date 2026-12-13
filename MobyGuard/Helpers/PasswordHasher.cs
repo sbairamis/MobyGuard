@@ -21,17 +21,19 @@ public sealed class PasswordHasher
 
     private readonly byte[]? _pepper;
     private readonly string _currentPrefix = string.Empty;
+    private readonly string _dummyHash;
 
     public PasswordHasher(IOptions<PasswordOptions> options)
     {
-        if (string.IsNullOrEmpty(options.Value.Pepper))
+        if (!string.IsNullOrEmpty(options.Value.Pepper))
         {
-            return;
+            _pepper = Encoding.UTF8.GetBytes(options.Value.Pepper);
+            var pepperId = HMACSHA256.HashData(_pepper, "mobyguard-pepper-id"u8).AsSpan(0, 4);
+            _currentPrefix = $"{PepperedPrefix}{Convert.ToHexStringLower(pepperId)}:";
         }
 
-        _pepper = Encoding.UTF8.GetBytes(options.Value.Pepper);
-        var pepperId = HMACSHA256.HashData(_pepper, "mobyguard-pepper-id"u8).AsSpan(0, 4);
-        _currentPrefix = $"{PepperedPrefix}{Convert.ToHexStringLower(pepperId)}:";
+        // Has the form of a real hash, but no password belongs to it.
+        _dummyHash = _currentPrefix + Convert.ToBase64String(RandomNumberGenerator.GetBytes(HashSizeBytes));
     }
 
     public bool HasPepper => _pepper is not null;
@@ -85,9 +87,12 @@ public sealed class PasswordHasher
         return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
     }
 
-    /// <summary>Spends the time of a real check without an account to check against.</summary>
+    /// <summary>
+    /// Does the same work as <see cref="Verify"/> when there is no account to check against, so that the response
+    /// time does not show that the name is unknown.
+    /// </summary>
     public void VerifyDummy(string? password)
     {
-        _ = Hash(string.IsNullOrEmpty(password) ? "dummy" : password, DummySalt);
+        _ = Verify(string.IsNullOrEmpty(password) ? "dummy" : password, DummySalt, _dummyHash);
     }
 }
