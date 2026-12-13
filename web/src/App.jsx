@@ -44,17 +44,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    let iconLink = document.querySelector("link[rel='icon']")
-    if (!iconLink) {
-      iconLink = document.createElement('link')
-      iconLink.rel = 'icon'
-      iconLink.type = 'image/png'
-      document.head.appendChild(iconLink)
-    }
-    if (!iconLink.href.includes('favicon.png')) {
-      iconLink.href = '/favicon.png'
-    }
-
     if (!user || setupRequired) {
       document.title = setupRequired ? 'Set up | MobyGuard' : 'Sign in | MobyGuard'
       return
@@ -197,7 +186,7 @@ export default function App() {
       <aside className={sidebarOpen ? 'open' : ''}>
         <div className="brand">
           <div className="brand-logo">
-            <img src="/logo.png" alt="MobyGuard" />
+            <img src="/logo.svg" alt="MobyGuard" />
           </div>
           <div className="brand-text">
             <b>MobyGuard</b>
@@ -252,7 +241,7 @@ export default function App() {
         <div className="mobile-topbar">
           <div className="brand compact">
             <div className="brand-logo sm">
-              <img src="/logo.png" alt="MobyGuard" />
+              <img src="/logo.svg" alt="MobyGuard" />
             </div>
             <b>MobyGuard</b>
           </div>
