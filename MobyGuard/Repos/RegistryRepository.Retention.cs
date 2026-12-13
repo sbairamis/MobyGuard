@@ -245,6 +245,13 @@ public partial class RegistryRepository
             logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", LogSanitizer.Clean(repoName));
             return ImageDetails.Unreadable("Could not read image config (registry unreachable), so its creation date is unknown");
         }
+        catch (InvalidOperationException ex)
+        {
+            // Valid JSON whose fields have an unexpected type or hold text that is not valid Unicode. Whoever pushes
+            // an image chooses its manifest, so this must not end the run for other repositories.
+            logger.LogWarning(ex, "Unable to read a manifest in {Repository} for retention", LogSanitizer.Clean(repoName));
+            return ImageDetails.Unreadable("Could not read manifest (invalid content)");
+        }
     }
 
     /// <summary>

@@ -211,16 +211,24 @@ public static partial class RegistryProtocol
     internal static bool TryParseCreated(JsonElement configRoot, out DateTime createdAtUtc)
     {
         createdAtUtc = default;
-        if (configRoot.ValueKind != JsonValueKind.Object
-            || !configRoot.TryGetProperty("created", out var createdProp)
-            || createdProp.ValueKind != JsonValueKind.String
-            || !DateTimeOffset.TryParse(createdProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        try
         {
+            if (configRoot.ValueKind != JsonValueKind.Object
+                || !configRoot.TryGetProperty("created", out var createdProp)
+                || createdProp.ValueKind != JsonValueKind.String
+                || !DateTimeOffset.TryParse(createdProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+            {
+                return false;
+            }
+
+            createdAtUtc = parsed.UtcDateTime;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            // Valid JSON can hold text that is not valid Unicode, which only fails when it is read.
             return false;
         }
-
-        createdAtUtc = parsed.UtcDateTime;
-        return true;
     }
 
     internal static string? ExtractNextLink(HttpResponseHeaders headers)

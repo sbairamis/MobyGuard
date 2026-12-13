@@ -348,6 +348,49 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Null(manifest.CreatedAt);
     }
 
+    /// <summary>Half of a surrogate pair: valid JSON, but reading it as text fails.</summary>
+    private const string UnreadableText = @"\ud800aaaaaaaa";
+
+    [Fact]
+    public async Task AnImageWithAnUnreadableDate_IsKept_AndDoesNotStopTheRun()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        _factory.RegistryHandler.SetDemoTagManifest("malformed", "sha256:d111111111111111111111111111111111111111111111111111111111111111", UnreadableText);
+        var policy = await CreatePolicyAsync(adminClient, "Unreadable Date", maxAgeDays: 7);
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal("Kept", Assert.Single(report.Items, i => i.Tag == "malformed").Action);
+        Assert.Equal("Deleted", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Action);
+    }
+
+    [Fact]
+    public async Task AnUnreadableManifestOrTagList_SkipsOnlyItsRepository()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Sorts before team-a/demo-app. Its tag list fails in a way the scan does not expect.
+        _factory.RegistryHandler.AddRepository("team-a/broken");
+        _factory.RegistryHandler.SetRawResponse("/v2/team-a/broken/tags/list", """{ "name": "team-a/broken", "tags": [1] }""");
+        var policy = await CreatePolicyAsync(adminClient, "Unreadable Content", maxAgeDays: 7);
+
+        var dryRun = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+        Assert.Equal(1, dryRun.SkippedRepositoriesCount);
+        Assert.Equal("Error", Assert.Single(dryRun.Items, i => i.Repository == "team-a/broken").Action);
+        Assert.Equal("WouldDelete", Assert.Single(dryRun.Items, i => i.Tag == "v1.0.0").Action);
+
+        // A manifest that cannot be read may be an index whose images must be kept, so nothing is deleted here.
+        _factory.RegistryHandler.SetRawDemoManifest(
+            "sha256:d222222222222222222222222222222222222222222222222222222222222222",
+            IndexMediaType,
+            $$"""{ "{{UnreadableText}}": 1, "schemaVersion": 2 }""",
+            tag: "malformed");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal((2, 0), (report.SkippedRepositoriesCount, report.DeletedDigestsCount));
+        Assert.Contains("invalid content", Assert.Single(report.Items, i => i.Tag == "malformed").Reason);
+    }
+
     private const string IndexMediaType = "application/vnd.oci.image.index.v1+json";
 
     private static string IndexOf(string entryMediaType, string entryDigest) => $$"""
