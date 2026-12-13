@@ -10,6 +10,7 @@ using MobyGuard.Database.Dtos.RetentionPolicyDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Global;
+using MobyGuard.Helpers;
 using MobyGuard.Pagination;
 using MobyGuard.Services;
 
@@ -285,6 +286,120 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Contains("build-shared", tags);
         Assert.Contains("build-new", tags);
     }
+
+    [Fact]
+    public async Task ExecutePolicy_KeepsAPlatformImageThatAKeptMultiPlatformTagConsistsOf()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // v1.0.0 points straight at the linux/amd64 image of multi-arch, as CI does when it tags each platform.
+        _factory.RegistryHandler.AddDemoTag("multi-arch");
+        var policy = await CreatePolicyAsync(adminClient, "Multi Platform", maxAgeDays: 7, protectedTagPatterns: "multi-arch");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(0, report.DeletedDigestsCount);
+        var item = Assert.Single(report.Items, i => i.Tag == "v1.0.0");
+        Assert.Equal(("SkippedSharedDigest", "Part of multi-platform tag 'multi-arch', which is kept"), (item.Action, item.Reason));
+        Assert.DoesNotContain(_factory.RegistryHandler.RequestLog, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecutePolicy_KeepsAPlatformImageUsedThroughANestedIndex_AndDeletesNothingWhenThatIndexCannotBeRead()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        const string outerDigest = "sha256:c111111111111111111111111111111111111111111111111111111111111111";
+        const string innerDigest = "sha256:c222222222222222222222222222222222222222222222222222222222222222";
+        _factory.RegistryHandler.SetRawDemoManifest(outerDigest, IndexMediaType, IndexOf(IndexMediaType, innerDigest), tag: "bundle");
+        _factory.RegistryHandler.SetRawDemoManifest(
+            innerDigest, IndexMediaType, IndexOf("application/vnd.oci.image.manifest.v1+json", FakeDockerRegistryHandler.DemoDigest));
+        var policy = await CreatePolicyAsync(adminClient, "Nested Index", maxAgeDays: 7, protectedTagPatterns: "bundle");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal("SkippedSharedDigest", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Action);
+
+        _factory.RegistryHandler.FailRequests(path => path.EndsWith(innerDigest, StringComparison.Ordinal));
+        report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(1, report.SkippedRepositoriesCount);
+        Assert.DoesNotContain(_factory.RegistryHandler.RequestLog, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnOversizedImageConfig_IsNotRead_AndMakesRetentionSkipTheRepository()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var padding = new string('x', RegistryProtocol.MaxImageConfigBytes);
+        _factory.RegistryHandler.SetRawResponse(
+            $"/v2/team-a/demo-app/blobs/{FakeDockerRegistryHandler.ConfigDigest}",
+            $$"""{ "architecture": "amd64", "os": "linux", "created": "2026-01-01T00:00:00Z", "padding": "{{padding}}" }""");
+        var policy = await CreatePolicyAsync(adminClient, "Oversized Config", maxAgeDays: 7);
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal((1, 0), (report.SkippedRepositoriesCount, report.DeletedDigestsCount));
+        Assert.Contains("too large", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Reason);
+
+        // The dashboard still shows the image, without the details that only the config has.
+        var manifest = await adminClient.GetFromJsonAsync<RegistryManifestDto>(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=v1.0.0",
+            TestContext.Current.CancellationToken);
+        Assert.Single(manifest!.Layers);
+        Assert.Null(manifest.CreatedAt);
+    }
+
+    /// <summary>Half of a surrogate pair: valid JSON, but reading it as text fails.</summary>
+    private const string UnreadableText = @"\ud800aaaaaaaa";
+
+    [Fact]
+    public async Task AnImageWithAnUnreadableDate_IsKept_AndDoesNotStopTheRun()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        _factory.RegistryHandler.SetDemoTagManifest("malformed", "sha256:d111111111111111111111111111111111111111111111111111111111111111", UnreadableText);
+        var policy = await CreatePolicyAsync(adminClient, "Unreadable Date", maxAgeDays: 7);
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal("Kept", Assert.Single(report.Items, i => i.Tag == "malformed").Action);
+        Assert.Equal("Deleted", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Action);
+    }
+
+    [Fact]
+    public async Task AnUnreadableManifestOrTagList_SkipsOnlyItsRepository()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Sorts before team-a/demo-app. Its tag list fails in a way the scan does not expect.
+        _factory.RegistryHandler.AddRepository("team-a/broken");
+        _factory.RegistryHandler.SetRawResponse("/v2/team-a/broken/tags/list", """{ "name": "team-a/broken", "tags": [1] }""");
+        var policy = await CreatePolicyAsync(adminClient, "Unreadable Content", maxAgeDays: 7);
+
+        var dryRun = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+        Assert.Equal(1, dryRun.SkippedRepositoriesCount);
+        Assert.Equal("Error", Assert.Single(dryRun.Items, i => i.Repository == "team-a/broken").Action);
+        Assert.Equal("WouldDelete", Assert.Single(dryRun.Items, i => i.Tag == "v1.0.0").Action);
+
+        // A manifest that cannot be read may be an index whose images must be kept, so nothing is deleted here.
+        _factory.RegistryHandler.SetRawDemoManifest(
+            "sha256:d222222222222222222222222222222222222222222222222222222222222222",
+            IndexMediaType,
+            $$"""{ "{{UnreadableText}}": 1, "schemaVersion": 2 }""",
+            tag: "malformed");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal((2, 0), (report.SkippedRepositoriesCount, report.DeletedDigestsCount));
+        Assert.Contains("invalid content", Assert.Single(report.Items, i => i.Tag == "malformed").Reason);
+    }
+
+    private const string IndexMediaType = "application/vnd.oci.image.index.v1+json";
+
+    private static string IndexOf(string entryMediaType, string entryDigest) => $$"""
+        {
+          "schemaVersion": 2,
+          "mediaType": "{{IndexMediaType}}",
+          "manifests": [{ "mediaType": "{{entryMediaType}}", "size": 512, "digest": "{{entryDigest}}" }]
+        }
+        """;
 
     [Fact]
     public async Task ExecutePolicy_WhenAnImageConfigCannotBeRead_DoesNotTreatTheImageAsOldest()

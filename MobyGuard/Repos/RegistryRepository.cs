@@ -698,7 +698,7 @@ public partial class RegistryRepository(
     {
         try
         {
-            using var configRes = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}");
+            using var configRes = await RegistryProtocol.GetImageConfigAsync(client, repoName, configDigest);
             if (!configRes.IsSuccessStatusCode)
             {
                 return;

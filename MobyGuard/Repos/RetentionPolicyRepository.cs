@@ -334,7 +334,26 @@ public class RetentionPolicyRepository(
             foreach (var repo in matchingRepos)
             {
                 onProgress?.Invoke(processedRepos++, matchingRepos.Count);
-                await ApplyToRepositoryAsync(policy, repo, protectedPatterns, executionResult, nowUtc, actor, clientAddress);
+                try
+                {
+                    await ApplyToRepositoryAsync(policy, repo, protectedPatterns, executionResult, nowUtc, actor, clientAddress);
+                }
+                catch (Exception ex)
+                {
+                    // One repository must not keep the policy from reaching the others.
+                    logger.LogError(
+                        ex,
+                        "An unexpected error occurred while applying retention policy {Id} to {Repository}.",
+                        id,
+                        LogSanitizer.Clean(repo));
+                    executionResult.SkippedRepositoriesCount++;
+                    executionResult.Items.Add(new RetentionTagActionDto
+                    {
+                        Repository = repo,
+                        Action = ActionError,
+                        Reason = "An unexpected error occurred; the rest of this repository was skipped"
+                    });
+                }
             }
 
             onProgress?.Invoke(matchingRepos.Count, matchingRepos.Count);
@@ -432,7 +451,7 @@ public class RetentionPolicyRepository(
         executionResult.EvaluatedTagsCount += scan.Tags.Count;
 
         var images = RetentionRules.GroupIntoImages(
-            scan.Tags.Select(t => (t.Tag, t.Digest, t.CreatedAt)),
+            scan.Tags.Select(t => (t.Tag, t.Digest, t.CreatedAt, t.References)),
             protectedPatterns);
 
         void Report(RetentionImage image, string tag, string action, string reason) =>
@@ -457,6 +476,7 @@ public class RetentionPolicyRepository(
                     break;
 
                 case RetentionOutcome.SharedWithProtected:
+                case RetentionOutcome.PartOfKeptImage:
                     executionResult.SkippedSharedDigestTagsCount++;
                     Report(image, verdict.Tag!, "SkippedSharedDigest", verdict.Reason);
                     break;

@@ -22,6 +22,10 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
     private HashSet<string> _demoTags = new(StringComparer.Ordinal) { "v1.0.0" };
     private Dictionary<string, (string Digest, string ConfigDigest, string CreatedIso)> _customDemoTagMeta = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<string, (string Digest, string MediaType, string Body)> _rawDemoManifests = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, string> _rawResponses = new(StringComparer.Ordinal);
+
     private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
 
     /// <summary>How long every registry request takes to answer, to stand in for a slow registry.</summary>
@@ -44,6 +48,8 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             CapturedTokenSubjects.Clear();
             RequestLog.Clear();
             _faults.Clear();
+            _rawDemoManifests.Clear();
+            _rawResponses.Clear();
             ResponseDelay = TimeSpan.Zero;
         }
     }
@@ -99,6 +105,29 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         }
     }
 
+    /// <summary>Serves this exact manifest for a digest of team-a/demo-app and, when given, for a tag.</summary>
+    public void SetRawDemoManifest(string digest, string mediaType, string body, string? tag = null)
+    {
+        lock (_lock)
+        {
+            _rawDemoManifests[digest] = (digest, mediaType, body);
+            if (tag is not null)
+            {
+                _demoTags.Add(tag);
+                _rawDemoManifests[tag] = (digest, mediaType, body);
+            }
+        }
+    }
+
+    /// <summary>Answers GET requests for this path with exactly this content.</summary>
+    public void SetRawResponse(string path, string body)
+    {
+        lock (_lock)
+        {
+            _rawResponses[path] = body;
+        }
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (ResponseDelay > TimeSpan.Zero)
@@ -121,6 +150,21 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             if (_faults.Any(f => (f.Method is null || f.Method == request.Method) && f.PathMatches(path)))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+
+            const string manifestsPath = "/v2/team-a/demo-app/manifests/";
+            if ((request.Method == HttpMethod.Get || request.Method == HttpMethod.Head)
+                && path.StartsWith(manifestsPath, StringComparison.Ordinal)
+                && _rawDemoManifests.TryGetValue(path[manifestsPath.Length..], out var raw))
+            {
+                var rawResponse = JsonResponse(HttpStatusCode.OK, raw.Body, raw.MediaType);
+                rawResponse.Headers.TryAddWithoutValidation("Docker-Content-Digest", raw.Digest);
+                return Task.FromResult(rawResponse);
+            }
+
+            if (request.Method == HttpMethod.Get && _rawResponses.TryGetValue(path, out var body))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, body));
             }
         }
 
