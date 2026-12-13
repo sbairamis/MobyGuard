@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:lts-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS ui
 
 WORKDIR /web
 
@@ -13,7 +13,7 @@ COPY web/ ./
 
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e AS build
 SHELL ["/bin/sh", "-c"]
 ARG TARGETARCH
 ARG APP_VERSION=""
@@ -39,7 +39,7 @@ RUN dotnet publish ./MobyGuard/MobyGuard.csproj \
       -o /app/out \
     && cp ./MobyGuard/appsettings.example.json /app/out/appsettings.json
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine@sha256:9dd98219c969bce690111b002347724bbcb903c4604ec3bd09b452ed640b816a AS final
 
 WORKDIR /app
 

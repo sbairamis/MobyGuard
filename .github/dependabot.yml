@@ -35,6 +35,33 @@ updates:
           - "vite"
           - "@vitejs/*"
 
+  - package-ecosystem: "npm"
+    directory: "/.github/semantic-release"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      semantic-release:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/MobyGuard"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "fix"
+      include: "scope"
+    groups:
+      base-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
