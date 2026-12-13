@@ -206,7 +206,7 @@ using (var scope = app.Services.CreateScope())
 
     DbInitializer.Initialize(dbContext);
 
-    PasswordPepperInitializer.Initialize(dbContext, services.GetRequiredService<PasswordHasher>(), app.Logger);
+    PasswordHashInitializer.Initialize(dbContext, services.GetRequiredService<PasswordHasher>(), app.Logger);
 
     if (!dbContext.Users.Any())
     {

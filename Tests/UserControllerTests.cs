@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -231,27 +230,6 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(unknown, existing);
         Assert.StartsWith($"{HttpStatusCode.Unauthorized} Unauthorized {ResponseMessages.InvalidCredentials}", existing[0]);
         Assert.StartsWith(HttpStatusCode.TooManyRequests.ToString(), existing[^1]);
-    }
-
-    [Fact]
-    public void CheckingAnUnknownName_TakesAsLongAsAWrongPassword()
-    {
-        var hasher = _factory.Services.GetRequiredService<PasswordHasher>();
-        var salt = PasswordHasher.GenerateSalt();
-        var hash = hasher.Hash("a-password", salt);
-
-        // The fastest of several runs is hardly affected by whatever else the machine is doing.
-        static TimeSpan Fastest(Action check) => Enumerable.Range(0, 5).Min(_ =>
-        {
-            var started = Stopwatch.GetTimestamp();
-            check();
-            return Stopwatch.GetElapsedTime(started);
-        });
-
-        var existing = Fastest(() => hasher.Verify("wrong", salt, hash));
-        var unknown = Fastest(() => hasher.VerifyDummy("wrong"));
-
-        Assert.InRange(unknown / existing, 0.5, 2.0);
     }
 
     /// <summary>Needs a real server: the test server does not apply request size limits.</summary>

@@ -116,15 +116,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     {
         foreach (var userType in Enum.GetValues<PrimaryKeys.UserTypes>())
         {
-            var salt = PasswordHasher.GenerateSalt();
             var name = userType.ToString();
 
             context.Users.Add(new User
             {
                 Id = (int)userType,
                 Username = name,
-                Salt = salt,
-                Password = passwordHasher.Hash(name.ToLowerInvariant(), salt),
+                Password = passwordHasher.Hash(name.ToLowerInvariant()),
                 IsActive = true,
                 UserTypeId = (int)userType,
                 CreatedAt = DateTime.UtcNow,

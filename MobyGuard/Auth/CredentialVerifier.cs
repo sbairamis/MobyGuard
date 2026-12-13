@@ -52,7 +52,7 @@ public class CredentialVerifier(
             }
 
             // Spend the same time as a real check so a response time does not reveal whether the account exists.
-            passwordHasher.VerifyDummy(password);
+            passwordHasher.VerifyPlaceholder(password);
             sessionService.IncreaseUnknownUserLoginRetries(username, clientAddress);
             sessionService.IncreaseClientLoginFailures(clientAddress);
 
@@ -64,7 +64,7 @@ public class CredentialVerifier(
             return Result<User>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
         }
 
-        if (!passwordHasher.Verify(password, user.Salt, user.Password))
+        if (!passwordHasher.Verify(password, user.Password))
         {
             sessionService.IncreaseUserLoginRetries(user.Id, clientAddress);
             sessionService.IncreaseClientLoginFailures(clientAddress);
