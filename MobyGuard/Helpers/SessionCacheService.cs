@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Primitives;
 using MobyGuard.Global;
@@ -209,10 +211,15 @@ public sealed class SessionCacheService(IMemoryCache cache)
         return $"login-attempts:{userId}:{NormalizeIpAddress(clientAddress)}";
     }
 
+    /// <summary>
+    /// The name is whatever an anonymous client sent, and the key stays in memory for the whole retry window, so the
+    /// key holds a hash of the name: its size does not depend on the request.
+    /// </summary>
     private static string BuildUnknownUserLoginAttemptsKey(string? username, IPAddress? clientAddress)
     {
         var normalizedName = (username ?? string.Empty).Trim().ToLowerInvariant();
-        return $"login-attempts:unknown:{normalizedName}:{NormalizeIpAddress(clientAddress)}";
+        var nameHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
+        return $"login-attempts:unknown:{nameHash}:{NormalizeIpAddress(clientAddress)}";
     }
 
     private static string NormalizeIpAddress(IPAddress? ipAddress)

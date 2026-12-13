@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MobyGuard.Auth;
@@ -181,6 +182,44 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var lockedUnknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", "wrong-password");
         Assert.Equal(HttpStatusCode.TooManyRequests, lockedUnknownAttempt.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_WithALongUnknownName_IsLockedOutWithoutKeepingTheNameInMemory()
+    {
+        var name = new string('n', 5_000);
+        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
+        }
+
+        // The count ignores case and surrounding spaces, and belongs to this name only.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("203.0.113.40", $" {name.ToUpperInvariant()} ", "wrongpassword")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name + "n", "wrongpassword")).StatusCode);
+
+        var cache = Assert.IsType<MemoryCache>(_factory.Services.GetRequiredService<IMemoryCache>());
+        Assert.All(cache.Keys.OfType<string>(), key => Assert.InRange(key.Length, 1, 200));
+    }
+
+    /// <summary>Needs a real server: the test server does not apply request size limits.</summary>
+    [Theory]
+    [InlineData("login")]
+    [InlineData("setup")]
+    [InlineData("verify-setup-token")]
+    public async Task AnonymousEndpoints_RefuseAnOversizedBody(string endpoint)
+    {
+        await using var server = _factory.WithWebHostBuilder(_ => { });
+        server.UseKestrel(0);
+        using var client = server.CreateClient();
+
+        var big = new string('x', 64 * 1024);
+        var response = await client.PostAsJsonAsync(
+            $"/api/v1/User/{endpoint}",
+            new { Username = big, Password = "irrelevant", SetupToken = "irrelevant" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
