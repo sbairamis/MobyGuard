@@ -115,3 +115,5 @@ Settings are read from `.env`.
 ## License
 
 MobyGuard is released under the [MIT License](LICENSE).
+
+MobyGuard is not affiliated with or endorsed by Docker, Inc.
