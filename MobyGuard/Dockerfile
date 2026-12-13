@@ -59,7 +59,7 @@ RUN adduser \
 COPY --from=build --chown=appuser:appuser /app/out .
 COPY --from=ui --chown=appuser:appuser /MobyGuard/wwwroot ./wwwroot
 
-USER appuser
+USER ${UID}
 
 EXPOSE 8080
 
