@@ -63,4 +63,15 @@ USER appuser
 
 EXPOSE 8080
 
+ARG APP_VERSION="0.0.0-dev"
+ARG REVISION=""
+LABEL org.opencontainers.image.title="MobyGuard" \
+      org.opencontainers.image.description="Self-hosted control plane for Docker Distribution and OCI registries with fine-grained RBAC, ECDSA token authentication and a web dashboard." \
+      org.opencontainers.image.url="https://github.com/sbairamis/MobyGuard" \
+      org.opencontainers.image.source="https://github.com/sbairamis/MobyGuard" \
+      org.opencontainers.image.documentation="https://github.com/sbairamis/MobyGuard#readme" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${APP_VERSION#v}" \
+      org.opencontainers.image.revision="${REVISION}"
+
 ENTRYPOINT ["dotnet", "MobyGuard.dll"]
