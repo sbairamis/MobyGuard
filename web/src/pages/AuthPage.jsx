@@ -49,7 +49,7 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
       <form className="auth-card" onSubmit={handleSubmit}>
         <div className="brand compact auth-brand">
           <div className="brand-logo lg">
-            <img src="/logo.png" alt="MobyGuard" />
+            <img src="/logo.svg" alt="MobyGuard" />
           </div>
           <div className="brand-text">
             <b>MobyGuard</b>
