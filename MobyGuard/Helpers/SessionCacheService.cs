@@ -124,6 +124,43 @@ public sealed class SessionCacheService(IMemoryCache cache)
         }
     }
 
+    /// <summary>Counts a failed sign-in against the client address, whatever name it used.</summary>
+    public void IncreaseClientLoginFailures(IPAddress? clientAddress)
+    {
+        var key = BuildClientFailuresKey(clientAddress);
+
+        lock (_retryLock)
+        {
+            var currentCount = cache.TryGetValue(key, out int existing) ? existing : 0;
+            cache.Set(key, currentCount + 1, RetryWindow);
+        }
+    }
+
+    /// <summary>Records that this name signed in from this address; see <see cref="IsLockedClient"/>.</summary>
+    public void RememberSignIn(string username, IPAddress? clientAddress)
+    {
+        cache.Set(BuildKnownSignInKey(username, clientAddress), true, TimeSpan.FromDays(Variables.SessionExpiryDays));
+    }
+
+    /// <summary>
+    /// Whether the address had too many failed sign-ins to try this name. Names that signed in from the address
+    /// recently are exempt: several people and CI jobs can share one address, and somebody else's failures must not
+    /// stop them. The limit per account still applies to those names.
+    /// </summary>
+    public bool IsLockedClient(string? username, IPAddress? clientAddress)
+    {
+        lock (_retryLock)
+        {
+            if (!cache.TryGetValue(BuildClientFailuresKey(clientAddress), out int failures)
+                || failures < Variables.LoginMaxFailuresPerClient)
+            {
+                return false;
+            }
+        }
+
+        return !cache.TryGetValue(BuildKnownSignInKey(username, clientAddress), out _);
+    }
+
     public void ClearAllUserLoginRetries(int userId)
     {
         lock (_retryLock)
@@ -211,18 +248,33 @@ public sealed class SessionCacheService(IMemoryCache cache)
         return $"login-attempts:{userId}:{NormalizeIpAddress(clientAddress)}";
     }
 
-    /// <summary>
-    /// The name is whatever an anonymous client sent, and the key stays in memory for the whole retry window, so the
-    /// key holds a hash of the name: its size does not depend on the request.
-    /// </summary>
     private static string BuildUnknownUserLoginAttemptsKey(string? username, IPAddress? clientAddress)
     {
-        var normalizedName = (username ?? string.Empty).Trim().ToLowerInvariant();
-        var nameHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
-        return $"login-attempts:unknown:{nameHash}:{NormalizeIpAddress(clientAddress)}";
+        return $"login-attempts:unknown:{HashName(username)}:{NormalizeIpAddress(clientAddress)}";
     }
 
-    private static string NormalizeIpAddress(IPAddress? ipAddress)
+    private static string BuildClientFailuresKey(IPAddress? clientAddress)
+    {
+        return $"login-attempts:client:{NormalizeIpAddress(clientAddress)}";
+    }
+
+    private static string BuildKnownSignInKey(string? username, IPAddress? clientAddress)
+    {
+        return $"known-sign-in:{HashName(username)}:{NormalizeIpAddress(clientAddress)}";
+    }
+
+    /// <summary>
+    /// The name is whatever an anonymous client sent, and a key can stay in memory for the whole retry window, so
+    /// keys hold a hash of the name: their size does not depend on the request.
+    /// </summary>
+    private static string HashName(string? username)
+    {
+        var normalizedName = (username ?? string.Empty).Trim().ToLowerInvariant();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
+    }
+
+    /// <summary>Identifies the client behind an address. An IPv6 client controls a whole /64 network.</summary>
+    internal static string NormalizeIpAddress(IPAddress? ipAddress)
     {
         if (ipAddress is null)
         {

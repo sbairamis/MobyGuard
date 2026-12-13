@@ -47,6 +47,21 @@ public class SessionService(SessionCacheService cacheService)
         return cacheService.IsLockedUnknownUser(username, clientAddress);
     }
 
+    public void IncreaseClientLoginFailures(IPAddress? clientAddress)
+    {
+        cacheService.IncreaseClientLoginFailures(clientAddress);
+    }
+
+    public void RememberSignIn(string username, IPAddress? clientAddress)
+    {
+        cacheService.RememberSignIn(username, clientAddress);
+    }
+
+    public bool IsLockedClient(string? username, IPAddress? clientAddress)
+    {
+        return cacheService.IsLockedClient(username, clientAddress);
+    }
+
     public void ClearAllUserLoginRetries(int userId)
     {
         cacheService.ClearAllUserLoginRetries(userId);

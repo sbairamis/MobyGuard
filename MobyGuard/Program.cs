@@ -101,6 +101,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<SessionCacheService>();
 builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddSingleton<PasswordCheckLimiter>();
 builder.Services.AddScoped<CredentialVerifier>();
 builder.Services.AddSingleton<RegistryEventAuthenticator>();
 

@@ -261,6 +261,50 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
+    public async Task GetToken_ManyFailuresFromOneAddress_RefuseTheAddress_ButNotAccountsThatSignedInFromIt()
+    {
+        const string sharedAddress = "203.0.113.60";
+        Task<HttpResponseMessage> GetTokenAsync(string username, string password, string address)
+            => CreateBasicAuthClient(username, password, address).GetAsync("/api/v1/Token", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await GetTokenAsync("Service", "service", sharedAddress)).StatusCode);
+
+        // A new name each time, so no single account reaches its own limit.
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await GetTokenAsync($"guess-{i}", "wrong", sharedAddress)).StatusCode);
+        }
+
+        // Existing and unknown names get the same answer.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetTokenAsync("another-guess", "wrong", sharedAddress)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await GetTokenAsync("User", "user", sharedAddress)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await GetTokenAsync("Service", "service", sharedAddress)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await GetTokenAsync("User", "user", "203.0.113.61")).StatusCode);
+    }
+
+    [Fact]
+    public async Task PasswordChecks_OfOneAddress_WaitForTheirTurn_WithoutHoldingUpOtherAddresses()
+    {
+        using var limiter = new PasswordCheckLimiter(processorCount: 4);
+        var busy = IPAddress.Parse("203.0.113.70");
+
+        var first = await limiter.WaitForTurnAsync(busy);
+        using var second = await limiter.WaitForTurnAsync(busy);
+        var third = limiter.WaitForTurnAsync(busy).AsTask();
+        Assert.False(third.IsCompleted);
+
+        using (var other = await limiter.WaitForTurnAsync(IPAddress.Parse("203.0.113.71")).AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken))
+        {
+            Assert.True(other.IsAcquired);
+        }
+
+        first.Dispose();
+        using var afterWaiting = await third.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(afterWaiting.IsAcquired);
+    }
+
+    [Fact]
     public async Task GetToken_AfterMaxFailedAttempts_ReturnsTooManyRequests()
     {
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
