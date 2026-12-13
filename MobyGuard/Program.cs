@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MobyGuard.Auth;
+using MobyGuard.Commands;
 using MobyGuard.Configuration;
 using MobyGuard.Database.Context;
 using MobyGuard.Extensions;
@@ -108,6 +109,7 @@ builder.Services.AddSingleton<PasswordCheckLimiter>();
 builder.Services.AddSingleton<SignInLockout>();
 builder.Services.AddScoped<KnownClientService>();
 builder.Services.AddScoped<CredentialVerifier>();
+builder.Services.AddScoped<ResetAdminPasswordCommand>();
 builder.Services.AddSingleton<RegistryEventAuthenticator>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -171,13 +173,6 @@ app.Services.GetRequiredService<IStartupValidator>().Validate();
 
 app.Services.GetRequiredService<RegistryTokenSigner>();
 
-var registryTokenOptions = app.Services.GetRequiredService<IOptions<RegistryTokenOptions>>().Value;
-if (string.IsNullOrWhiteSpace(registryTokenOptions.WebhookSecret))
-{
-    app.Logger.LogWarning(
-        "RegistryTokenOptions:WebhookSecret is not configured. The /api/v1/Registry/events endpoint is disabled until a secret is set.");
-}
-
 app.UseForwardedHeaders();
 
 app.UseUntrustedProxyWarning();
@@ -210,10 +205,22 @@ using (var scope = app.Services.CreateScope())
 
     PasswordHashInitializer.Initialize(dbContext, services.GetRequiredService<PasswordHasher>(), app.Logger);
 
+    if (args is [ResetAdminPasswordCommand.Name])
+    {
+        return services.GetRequiredService<ResetAdminPasswordCommand>().Run(Console.Out);
+    }
+
     if (!dbContext.Users.Any())
     {
         services.GetRequiredService<SetupTokenService>().EnsureTokenGenerated();
     }
+}
+
+var registryTokenOptions = app.Services.GetRequiredService<IOptions<RegistryTokenOptions>>().Value;
+if (string.IsNullOrWhiteSpace(registryTokenOptions.WebhookSecret))
+{
+    app.Logger.LogWarning(
+        "RegistryTokenOptions:WebhookSecret is not configured. The /api/v1/Registry/events endpoint is disabled until a secret is set.");
 }
 
 if (app.Environment.IsDevelopment())
@@ -238,3 +245,5 @@ app.MapFallbackToFile("index.html");
 // Listens where ASP.NET Core does by default: port 8080 in the container (ASPNETCORE_HTTP_PORTS, set by the
 // .NET base image). ASPNETCORE_URLS or ASPNETCORE_HTTP_PORTS change it.
 app.Run();
+
+return 0;

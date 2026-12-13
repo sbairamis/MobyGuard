@@ -34,6 +34,19 @@ lockout by saving the account or resetting its password.
 
 Independently of the account, an address with 50 failed sign-ins is refused for 30 minutes.
 
+## Resetting the administrator's password
+
+If the first administrator cannot sign in any more, give the account a new random password on the server:
+
+```bash
+docker compose exec mobyguard dotnet MobyGuard.dll reset-admin-password
+docker compose restart mobyguard
+```
+
+The first command prints the username and the new password. The restart ends all sessions, including those opened with
+the old password. Then sign in and change the password. The passwords of all other accounts can be reset in the
+dashboard.
+
 ## Reclaiming storage
 
 Deleting an image, by hand or through a retention policy, removes only its manifest. The registry's garbage collector

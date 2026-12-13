@@ -108,7 +108,8 @@ Settings are read from `.env`.
 ## Documentation
 
 - [Deployment](docs/deployment.md): reverse proxy and HTTPS, registry events, container settings
-- [Operations](docs/operations.md): password pepper, reclaiming storage
+- [Operations](docs/operations.md): password pepper, sign-in lockouts, resetting the administrator's password, reclaiming
+  storage
 - [Security policy](SECURITY.md): supported versions and how to report a vulnerability
 
 ## License
