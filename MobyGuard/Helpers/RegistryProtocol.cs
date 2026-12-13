@@ -105,6 +105,52 @@ public static partial class RegistryProtocol
         return (tags, !string.IsNullOrEmpty(nextTagsUrl));
     }
 
+    /// <summary>
+    /// Most that is read of one registry response. Tag lists need the room: registry:2 sends all tags of a repository
+    /// at once.
+    /// </summary>
+    internal const int MaxResponseBytes = 32 * 1024 * 1024;
+
+    /// <summary>
+    /// Most that is read of an image config. Whoever pushes an image chooses the config's size and the registry does
+    /// not limit it. Real configs are a few kilobytes; this is the limit the registry has for manifests.
+    /// </summary>
+    internal const int MaxImageConfigBytes = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// Requests an image config and reads at most <see cref="MaxImageConfigBytes"/> of it. A larger one fails with an
+    /// <see cref="HttpRequestException"/> whose error is <see cref="HttpRequestError.ConfigurationLimitExceeded"/>.
+    /// </summary>
+    internal static async Task<HttpResponseMessage> GetImageConfigAsync(
+        HttpClient client,
+        string repoName,
+        string configDigest,
+        CancellationToken cancellationToken = default)
+    {
+        // The client's own timeout ends at the headers here, so it is applied to the whole response again.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(client.Timeout);
+
+        var response = await client.GetAsync(
+            $"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}",
+            HttpCompletionOption.ResponseHeadersRead,
+            timeout.Token);
+        try
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                await response.Content.LoadIntoBufferAsync(MaxImageConfigBytes, timeout.Token);
+            }
+
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Whether a manifest of this type lists other manifests (a multi-platform image) instead of layers.</summary>
     internal static bool IsIndexMediaType(string? mediaType)
         => string.Equals(mediaType, "application/vnd.oci.image.index.v1+json", StringComparison.OrdinalIgnoreCase)

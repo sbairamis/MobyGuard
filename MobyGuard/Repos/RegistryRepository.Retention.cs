@@ -224,7 +224,7 @@ public partial class RegistryRepository
                 return new ImageDetails(null, references);
             }
 
-            using var configResponse = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}", cancellationToken);
+            using var configResponse = await RegistryProtocol.GetImageConfigAsync(client, repoName, configDigest, cancellationToken);
             if (!configResponse.IsSuccessStatusCode)
             {
                 return ImageDetails.Unreadable($"Could not read image config (HTTP {(int)configResponse.StatusCode}), so its creation date is unknown");
@@ -235,7 +235,12 @@ public partial class RegistryRepository
                 configDoc is not null && RegistryProtocol.TryParseCreated(configDoc.RootElement, out var createdAt) ? createdAt : null,
                 references);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            logger.LogWarning(ex, "An image config in {Repository} is too large to read for retention", LogSanitizer.Clean(repoName));
+            return ImageDetails.Unreadable("Image config is too large to read, so its creation date is unknown");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", LogSanitizer.Clean(repoName));
             return ImageDetails.Unreadable("Could not read image config (registry unreachable), so its creation date is unknown");

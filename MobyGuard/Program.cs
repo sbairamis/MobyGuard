@@ -63,6 +63,7 @@ builder.Services.AddSingleton<RegistryTokenSigner>();
 builder.Services.AddHttpClient("DockerRegistry", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
+    client.MaxResponseContentBufferSize = RegistryProtocol.MaxResponseBytes;
 });
 
 builder.Services.AddHttpClient("OutboundWebhook", client =>

@@ -24,6 +24,8 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
 
     private readonly Dictionary<string, (string Digest, string MediaType, string Body)> _rawDemoManifests = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<string, string> _rawResponses = new(StringComparer.Ordinal);
+
     private readonly List<(HttpMethod? Method, Func<string, bool> PathMatches)> _faults = [];
 
     /// <summary>How long every registry request takes to answer, to stand in for a slow registry.</summary>
@@ -47,6 +49,7 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
             RequestLog.Clear();
             _faults.Clear();
             _rawDemoManifests.Clear();
+            _rawResponses.Clear();
             ResponseDelay = TimeSpan.Zero;
         }
     }
@@ -116,6 +119,15 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
         }
     }
 
+    /// <summary>Answers GET requests for this path with exactly this content.</summary>
+    public void SetRawResponse(string path, string body)
+    {
+        lock (_lock)
+        {
+            _rawResponses[path] = body;
+        }
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (ResponseDelay > TimeSpan.Zero)
@@ -148,6 +160,11 @@ public class FakeDockerRegistryHandler : HttpMessageHandler
                 var rawResponse = JsonResponse(HttpStatusCode.OK, raw.Body, raw.MediaType);
                 rawResponse.Headers.TryAddWithoutValidation("Docker-Content-Digest", raw.Digest);
                 return Task.FromResult(rawResponse);
+            }
+
+            if (request.Method == HttpMethod.Get && _rawResponses.TryGetValue(path, out var body))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, body));
             }
         }
 

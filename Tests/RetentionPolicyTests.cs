@@ -10,6 +10,7 @@ using MobyGuard.Database.Dtos.RetentionPolicyDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Global;
+using MobyGuard.Helpers;
 using MobyGuard.Pagination;
 using MobyGuard.Services;
 
@@ -322,6 +323,29 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
         Assert.Equal(1, report.SkippedRepositoriesCount);
         Assert.DoesNotContain(_factory.RegistryHandler.RequestLog, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnOversizedImageConfig_IsNotRead_AndMakesRetentionSkipTheRepository()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var padding = new string('x', RegistryProtocol.MaxImageConfigBytes);
+        _factory.RegistryHandler.SetRawResponse(
+            $"/v2/team-a/demo-app/blobs/{FakeDockerRegistryHandler.ConfigDigest}",
+            $$"""{ "architecture": "amd64", "os": "linux", "created": "2026-01-01T00:00:00Z", "padding": "{{padding}}" }""");
+        var policy = await CreatePolicyAsync(adminClient, "Oversized Config", maxAgeDays: 7);
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal((1, 0), (report.SkippedRepositoriesCount, report.DeletedDigestsCount));
+        Assert.Contains("too large", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Reason);
+
+        // The dashboard still shows the image, without the details that only the config has.
+        var manifest = await adminClient.GetFromJsonAsync<RegistryManifestDto>(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=v1.0.0",
+            TestContext.Current.CancellationToken);
+        Assert.Single(manifest!.Layers);
+        Assert.Null(manifest.CreatedAt);
     }
 
     private const string IndexMediaType = "application/vnd.oci.image.index.v1+json";
