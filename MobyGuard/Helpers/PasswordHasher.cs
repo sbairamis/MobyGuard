@@ -8,86 +8,73 @@ namespace MobyGuard.Helpers;
 /// <summary>
 /// Hashes passwords with PBKDF2 and, when <see cref="PasswordOptions.Pepper"/> is set, with an HMAC of the result
 /// keyed by the pepper. The pepper comes last so that it can be added to existing hashes without the passwords.
-/// A peppered hash is stored as "peppered:&lt;pepper id&gt;:&lt;hash&gt;"; the id tells a wrong pepper from a wrong password.
+/// Hashes are stored as <see cref="PasswordHash"/> writes them.
 /// </summary>
 public sealed class PasswordHasher
 {
     private const int SaltSizeBytes = 16;
     private const int HashSizeBytes = 32;
     private const int Iterations = 220_000;
-    private const string PepperedPrefix = "peppered:";
-
-    private static readonly string DummySalt = GenerateSalt();
 
     private readonly byte[]? _pepper;
-    private readonly string _currentPrefix = string.Empty;
+    private readonly string? _keyId;
+    private readonly PasswordHash _placeholder;
 
     public PasswordHasher(IOptions<PasswordOptions> options)
     {
-        if (string.IsNullOrEmpty(options.Value.Pepper))
+        if (!string.IsNullOrEmpty(options.Value.Pepper))
         {
-            return;
+            _pepper = Encoding.UTF8.GetBytes(options.Value.Pepper);
+            _keyId = Convert.ToHexStringLower(HMACSHA256.HashData(_pepper, "mobyguard-pepper-id"u8).AsSpan(0, 4));
         }
 
-        _pepper = Encoding.UTF8.GetBytes(options.Value.Pepper);
-        var pepperId = HMACSHA256.HashData(_pepper, "mobyguard-pepper-id"u8).AsSpan(0, 4);
-        _currentPrefix = $"{PepperedPrefix}{Convert.ToHexStringLower(pepperId)}:";
+        // Has the form of a real hash, but no password belongs to it.
+        _placeholder = new PasswordHash(
+            Iterations,
+            _keyId,
+            RandomNumberGenerator.GetBytes(SaltSizeBytes),
+            RandomNumberGenerator.GetBytes(HashSizeBytes));
     }
 
     public bool HasPepper => _pepper is not null;
 
-    public static string GenerateSalt()
+    /// <summary>Hashes a new password with a new salt.</summary>
+    public string Hash(string password)
     {
-        return Convert.ToBase64String(RandomNumberGenerator.GetBytes(SaltSizeBytes));
+        var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);
+        return new PasswordHash(Iterations, _keyId, salt, Derive(password, salt, Iterations, HashSizeBytes)).ToString();
     }
 
-    public static bool IsPeppered(string storedHash) => storedHash.StartsWith(PepperedPrefix, StringComparison.Ordinal);
+    /// <summary>
+    /// Checks a password. A stored hash that cannot be used takes as long as a wrong password, so that the response
+    /// time says nothing about the account.
+    /// </summary>
+    public bool Verify(string password, string storedHash)
+        => Matches(password, PasswordHash.Parse(storedHash) is { } stored && stored.KeyId == _keyId ? stored : _placeholder);
 
-    /// <summary>Whether the stored hash was made with the pepper configured now.</summary>
-    public bool UsesCurrentPepper(string storedHash)
-        => HasPepper && storedHash.StartsWith(_currentPrefix, StringComparison.Ordinal);
+    /// <summary>
+    /// Does the same work as <see cref="Verify"/> when there is no account to check against, so that the response
+    /// time does not show that the name is unknown.
+    /// </summary>
+    public void VerifyPlaceholder(string password) => _ = Matches(password, _placeholder);
 
-    public string Hash(string password, string salt)
-    {
-        if (string.IsNullOrEmpty(password) || string.IsNullOrEmpty(salt))
-        {
-            return string.Empty;
-        }
+    /// <summary>The id of the configured pepper, stored with each hash to tell a wrong pepper from a wrong password.</summary>
+    internal string? KeyId => _keyId;
 
-        var saltBytes = Encoding.UTF8.GetBytes(salt);
-        var hashBytes = Rfc2898DeriveBytes.Pbkdf2(
-            password,
-            saltBytes,
-            Iterations,
-            HashAlgorithmName.SHA512,
-            HashSizeBytes);
-
-        return AddPepper(Convert.ToBase64String(hashBytes));
-    }
-
-    /// <summary>Turns a hash without a pepper into one with it. Returns it unchanged when no pepper is configured.</summary>
-    public string AddPepper(string hash)
-        => _pepper is null
+    /// <summary>Adds the configured pepper to a hash without one.</summary>
+    internal PasswordHash AddPepper(PasswordHash hash)
+        => _pepper is null || hash.KeyId is not null
             ? hash
-            : _currentPrefix + Convert.ToBase64String(HMACSHA256.HashData(_pepper, Encoding.UTF8.GetBytes(hash)));
+            : hash with { KeyId = _keyId, Hash = HMACSHA256.HashData(_pepper, hash.Hash) };
 
-    public bool Verify(string password, string salt, string expectedHash)
+    private bool Matches(string password, PasswordHash stored)
+        => CryptographicOperations.FixedTimeEquals(
+            Derive(password, stored.Salt, stored.Iterations, stored.Hash.Length),
+            stored.Hash);
+
+    private byte[] Derive(string password, byte[] salt, int iterations, int length)
     {
-        if (string.IsNullOrEmpty(password) || string.IsNullOrEmpty(salt) || string.IsNullOrEmpty(expectedHash))
-        {
-            return false;
-        }
-
-        var calculatedHash = Hash(password, salt);
-        var actualBytes = Encoding.UTF8.GetBytes(calculatedHash);
-        var expectedBytes = Encoding.UTF8.GetBytes(expectedHash);
-
-        return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
-    }
-
-    /// <summary>Spends the time of a real check without an account to check against.</summary>
-    public void VerifyDummy(string? password)
-    {
-        _ = Hash(string.IsNullOrEmpty(password) ? "dummy" : password, DummySalt);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA512, length);
+        return _pepper is null ? hash : HMACSHA256.HashData(_pepper, hash);
     }
 }

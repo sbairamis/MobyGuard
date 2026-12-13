@@ -135,14 +135,12 @@ public partial class UserRepository(
                 return Result<LoginResponseDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.UserTypeNotFound);
             }
 
-            var salt = PasswordHasher.GenerateSalt();
             var now = timeProvider.GetUtcNow().UtcDateTime;
 
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = passwordHasher.Hash(dto.Password, salt),
-                Salt = salt,
+                Password = passwordHasher.Hash(dto.Password),
                 IsActive = true,
                 UserTypeId = adminType.Id,
                 LastLogin = now,
@@ -348,13 +346,10 @@ public partial class UserRepository(
                 return Result<UserDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.UserTypeNotFound);
             }
 
-            var salt = PasswordHasher.GenerateSalt();
-
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = passwordHasher.Hash(addUserDto.Password, salt),
-                Salt = salt,
+                Password = passwordHasher.Hash(addUserDto.Password),
                 IsActive = true,
                 Description = description,
                 UserTypeId = userType.Id,
@@ -519,7 +514,7 @@ public partial class UserRepository(
         }
 
         if (string.IsNullOrEmpty(changePasswordDto.CurrentPassword)
-            || !passwordHasher.Verify(changePasswordDto.CurrentPassword, user.Salt, user.Password))
+            || !passwordHasher.Verify(changePasswordDto.CurrentPassword, user.Password))
         {
             return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidCurrentPassword);
         }
@@ -531,7 +526,7 @@ public partial class UserRepository(
         }
 
         // Hashed before taking the lock, so that password changes do not hold up every sign-in.
-        var newPassword = HashNewPassword(changePasswordDto.Password);
+        var newPasswordHash = passwordHasher.Hash(changePasswordDto.Password);
 
         await UserMutationLock.WaitAsync();
         try
@@ -551,7 +546,7 @@ public partial class UserRepository(
                 target: account.Username,
                 targetUserId: account.Id);
 
-            await SetPassword(user, newPassword);
+            await SetPassword(user, newPasswordHash);
 
             await IssueAuthCookie(account.Id, account.Username, account.UserType!.Type);
 
@@ -601,7 +596,7 @@ public partial class UserRepository(
             target: user.Username,
             targetUserId: user.Id);
 
-        await SetPassword(user, HashNewPassword(resetPasswordDto.Password));
+        await SetPassword(user, passwordHasher.Hash(resetPasswordDto.Password));
 
         return Result.Success();
     }
@@ -662,17 +657,10 @@ public partial class UserRepository(
         return Result.Success();
     }
 
-    private (string Hash, string Salt) HashNewPassword(string password)
-    {
-        var salt = PasswordHasher.GenerateSalt();
-        return (passwordHasher.Hash(password, salt), salt);
-    }
-
     /// <summary>Stores a new password and ends every session of the account. Requires <see cref="UserMutationLock"/>.</summary>
-    private async Task SetPassword(User user, (string Hash, string Salt) newPassword)
+    private async Task SetPassword(User user, string newPasswordHash)
     {
-        user.Salt = newPassword.Salt;
-        user.Password = newPassword.Hash;
+        user.Password = newPasswordHash;
         user.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         await context.SaveChangesAsync();

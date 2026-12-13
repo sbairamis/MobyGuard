@@ -186,6 +186,16 @@ Open `http://localhost:8080` (or your HTTPS address), enter the token, and creat
 MobyGuard listens on port 8080, the ASP.NET Core default in containers. Set `ASPNETCORE_HTTP_PORTS` to change it.
 To run MobyGuard without Docker Compose, start from [`appsettings.example.json`](MobyGuard/appsettings.example.json).
 
+### Upgrading from v2.0.0 or older
+
+On its first start, this version converts the stored password hashes to the
+[PHC string format](https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md), which records how each hash
+was made. Nobody has to change a password. The exception is an account whose password was last set with v1.0.x: it
+could not sign in since v1.1.0 already, and an administrator has to reset its password.
+
+Older versions cannot read the converted hashes. Back up the database before upgrading: to go back to an older version,
+you have to restore that backup.
+
 ### Password pepper
 
 Passwords are stored as salted PBKDF2 hashes. With a pepper, a secret kept outside the database, somebody who gets
@@ -199,7 +209,6 @@ On the next start MobyGuard adds the pepper to all existing accounts. Nobody has
 
 - **Back it up, separately from the database.** Without the pepper no password can be checked and nobody can sign in.
 - **It cannot be changed or removed afterwards.** MobyGuard refuses to start when the pepper is missing or different.
-- **Back up the database before setting it.** Older versions of MobyGuard cannot check peppered passwords.
 - Database backups from before contain hashes without the pepper. Delete them once you no longer need them.
 
 ## Reverse proxy and TLS

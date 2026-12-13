@@ -193,12 +193,43 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
             Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
         }
 
-        // The count ignores case and surrounding spaces, and belongs to this name only.
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("203.0.113.40", $" {name.ToUpperInvariant()} ", "wrongpassword")).StatusCode);
+        // The count belongs to this name only.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name + "n", "wrongpassword")).StatusCode);
 
         var cache = Assert.IsType<MemoryCache>(_factory.Services.GetRequiredService<IMemoryCache>());
         Assert.All(cache.Keys.OfType<string>(), key => Assert.InRange(key.Length, 1, 200));
+    }
+
+    /// <summary>
+    /// Sends the same series of wrong sign-ins for an existing and for an unknown name. The lockouts must not tell
+    /// them apart either, whatever spelling is tried first.
+    /// </summary>
+    [Theory]
+    [InlineData("USER", "GHOST")]
+    [InlineData("User ", "Ghost ")]
+    [InlineData("User", "Ghost")]
+    public async Task Login_AnswersAreTheSame_ForExistingAndUnknownNames(string existingVariant, string unknownVariant)
+    {
+        async Task<List<string>> AnswersAsync(string address, string variant, string name)
+        {
+            var answers = new List<string>();
+            foreach (var attempt in Enumerable.Repeat(variant, Variables.LoginMaxRetries).Append(name).Append(variant))
+            {
+                var response = await LoginFromAsync(address, attempt, "wrongpassword");
+                var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+                answers.Add($"{response.StatusCode} {problem!.Title} {problem.Detail}");
+            }
+
+            return answers;
+        }
+
+        var existing = await AnswersAsync("203.0.113.41", existingVariant, "User");
+        var unknown = await AnswersAsync("203.0.113.42", unknownVariant, "Ghost");
+
+        Assert.Equal(unknown, existing);
+        Assert.StartsWith($"{HttpStatusCode.Unauthorized} Unauthorized {ResponseMessages.InvalidCredentials}", existing[0]);
+        Assert.StartsWith(HttpStatusCode.TooManyRequests.ToString(), existing[^1]);
     }
 
     /// <summary>Needs a real server: the test server does not apply request size limits.</summary>
