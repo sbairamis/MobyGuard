@@ -3,7 +3,7 @@ using System.Net;
 namespace MobyGuard.Helpers;
 
 /// <summary>
-/// Scoped session coordinator managing in-memory active session JTIs and login lockout tracking.
+/// Scoped session coordinator managing in-memory active session JTIs and failed sign-ins per client address.
 /// </summary>
 public class SessionService(SessionCacheService cacheService)
 {
@@ -20,31 +20,6 @@ public class SessionService(SessionCacheService cacheService)
     public void RevokeAccessToken(int userId, string jti)
     {
         cacheService.RevokeAccessToken(userId, jti);
-    }
-
-    public void IncreaseUserLoginRetries(int userId, IPAddress? clientAddress)
-    {
-        cacheService.IncreaseUserLoginRetries(userId, clientAddress);
-    }
-
-    public void ClearUserLoginRetries(int userId, IPAddress? clientAddress)
-    {
-        cacheService.ClearUserLoginRetries(userId, clientAddress);
-    }
-
-    public bool IsLockedUser(int userId, IPAddress? clientAddress)
-    {
-        return cacheService.IsLockedUser(userId, clientAddress);
-    }
-
-    public void IncreaseUnknownUserLoginRetries(string? username, IPAddress? clientAddress)
-    {
-        cacheService.IncreaseUnknownUserLoginRetries(username, clientAddress);
-    }
-
-    public bool IsLockedUnknownUser(string? username, IPAddress? clientAddress)
-    {
-        return cacheService.IsLockedUnknownUser(username, clientAddress);
     }
 
     public void IncreaseClientLoginFailures(IPAddress? clientAddress)
@@ -67,13 +42,13 @@ public class SessionService(SessionCacheService cacheService)
         return cacheService.IsKnownSignIn(username, password, clientAddress);
     }
 
-    public void ClearAllUserLoginRetries(int userId)
+    public ushort FingerprintSignIn(string username, string password)
     {
-        cacheService.ClearAllUserLoginRetries(userId);
+        return cacheService.FingerprintSignIn(username, password);
     }
 
     public void DeleteUserEntries(int userId)
     {
-        cacheService.RevokeUserAccessTokensAndRetries(userId);
+        cacheService.RevokeUserAccessTokens(userId);
     }
 }

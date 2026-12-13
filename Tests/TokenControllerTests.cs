@@ -326,9 +326,10 @@ public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, 
     [Fact]
     public async Task GetToken_AfterMaxFailedAttempts_ReturnsTooManyRequests()
     {
+        _factory.Clock.Freeze();
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            using var badClient = CreateBasicAuthClient("User", "wrong", "203.0.113.55");
+            using var badClient = CreateBasicAuthClient("User", $"wrong-{i}", "203.0.113.55");
             await badClient.GetAsync("/api/v1/Token?service=registry", TestContext.Current.CancellationToken);
         }
 

@@ -174,9 +174,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(ResponseMessages.ServiceAccountCannotLogin, problem!.Detail);
 
         // Unknown username also returns 401 for the first LoginMaxRetries attempts and 429 afterwards
+        _factory.Clock.Freeze();
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            var unknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", "wrong-password");
+            var unknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", $"wrong-password-{i}");
             Assert.Equal(HttpStatusCode.Unauthorized, unknownAttempt.StatusCode);
         }
 
@@ -187,10 +188,11 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     [Fact]
     public async Task Login_WithALongUnknownName_IsLockedOutWithoutKeepingTheNameInMemory()
     {
+        _factory.Clock.Freeze();
         var name = new string('n', 5_000);
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, $"wrongpassword{i}")).StatusCode);
         }
 
         // The count belongs to this name only.
@@ -211,12 +213,14 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     [InlineData("User", "Ghost")]
     public async Task Login_AnswersAreTheSame_ForExistingAndUnknownNames(string existingVariant, string unknownVariant)
     {
+        _factory.Clock.Freeze();
+
         async Task<List<string>> AnswersAsync(string address, string variant, string name)
         {
             var answers = new List<string>();
             foreach (var attempt in Enumerable.Repeat(variant, Variables.LoginMaxRetries).Append(name).Append(variant))
             {
-                var response = await LoginFromAsync(address, attempt, "wrongpassword");
+                var response = await LoginFromAsync(address, attempt, $"wrongpassword{answers.Count}");
                 var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
                 answers.Add($"{response.StatusCode} {problem!.Title} {problem.Detail}");
             }
@@ -256,9 +260,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     [Fact]
     public async Task Login_Ipv6AddressesInSameNetwork_ShareLockout()
     {
-        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        // A new name each time, so that only the address reaches its limit.
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
         {
-            await LoginFromAsync("2001:db8::1", "User", "wrongpassword");
+            await LoginFromAsync("2001:db8::1", $"guess-{i}", "wrongpassword");
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("2001:db8::2", "User", "user")).StatusCode);
@@ -292,9 +297,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(HttpStatusCode.OK, (await otherSessionClient.GetAsync("/api/v1/User/me", TestContext.Current.CancellationToken)).StatusCode);
 
         // Lock the account from another IP after login
+        _factory.Clock.Freeze();
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            await LoginFromAsync("198.51.100.77", "User", "wrongpassword");
+            await LoginFromAsync("198.51.100.77", "User", $"wrongpassword{i}");
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("198.51.100.77", "User", "user")).StatusCode);
@@ -1026,12 +1032,13 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var client = strictFactory.CreateClient();
 
-        // MobyGuard uses the connection's address only: rotating X-Forwarded-For values must not bypass the lockout.
-        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        // MobyGuard uses the connection's address only: rotating X-Forwarded-For values must not bypass the limit per
+        // address. A new name each time, so that no account reaches its own.
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
             {
-                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = "wrong-password" })
+                Content = JsonContent.Create(new LoginUserDto { Username = $"guess-{i}", Password = "wrong-password" })
             };
             req.Headers.Add("X-Forwarded-For", $"198.51.100.{i + 1}");
 
@@ -1053,11 +1060,11 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     public async Task ForwardedHeaders_FromAProxyOnAPrivateNetwork_SetTheClientAddressAndScheme()
     {
         // A reverse proxy on a Docker network (172.16.0.0/12) terminates TLS and forwards two different clients.
-        async Task<HttpResponseMessage> LoginThroughProxyAsync(string clientAddress, string password)
+        async Task<HttpResponseMessage> LoginThroughProxyAsync(string clientAddress, string username, string password)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
             {
-                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = password })
+                Content = JsonContent.Create(new LoginUserDto { Username = username, Password = password })
             };
             req.Headers.Add(CustomWebApplicationFactory.TestClientAddressHeader, "172.20.0.10");
             req.Headers.Add("X-Forwarded-For", clientAddress);
@@ -1065,14 +1072,14 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
             return await _factory.CreateClient().SendAsync(req, TestContext.Current.CancellationToken);
         }
 
-        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
         {
-            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginThroughProxyAsync("198.51.100.71", "wrong-password")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginThroughProxyAsync("198.51.100.71", $"guess-{i}", "wrong-password")).StatusCode);
         }
 
         // The client that guessed is locked out; another client behind the same proxy is not.
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginThroughProxyAsync("198.51.100.71", "user")).StatusCode);
-        var otherClient = await LoginThroughProxyAsync("198.51.100.72", "user");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginThroughProxyAsync("198.51.100.71", "User", "user")).StatusCode);
+        var otherClient = await LoginThroughProxyAsync("198.51.100.72", "User", "user");
         Assert.Equal(HttpStatusCode.OK, otherClient.StatusCode);
 
         // The proxy reached by the browser used https: the session cookie is Secure and HSTS is sent.

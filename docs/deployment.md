@@ -53,8 +53,9 @@ the scheme from `X-Forwarded-Proto`, when the proxy connects from loopback or a 
 be configured.
 
 From any other address the headers are ignored, so that clients cannot choose the address recorded for them. A proxy
-that connects from a public address therefore has three effects: all clients share one limit for failed sign-ins, the
-audit log records the proxy's address, and session cookies are not marked `Secure`. MobyGuard logs a warning.
+that connects from a public address therefore has three effects: all clients share one limit for failed sign-ins and
+count as the same network (see [Sign-in lockouts](operations.md#sign-in-lockouts)), the audit log records the proxy's
+address, and session cookies are not marked `Secure`. MobyGuard logs a warning.
 
 ## Registry events
 

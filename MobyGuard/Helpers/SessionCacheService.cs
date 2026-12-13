@@ -11,18 +11,17 @@ using MobyGuard.Global;
 namespace MobyGuard.Helpers;
 
 /// <summary>
-/// Singleton in-memory store for short-lived active access token JTIs and per-user login lockout counters.
+/// Singleton in-memory store for active sessions, failed sign-ins per client address and recent sign-ins.
 /// </summary>
 public sealed class SessionCacheService(IMemoryCache cache)
 {
-    private static readonly TimeSpan RetryWindow = TimeSpan.FromMinutes(Variables.LoginRetriesExpiryMinutes);
+    private static readonly TimeSpan ClientFailureWindow = TimeSpan.FromMinutes(Variables.ClientLockoutMinutes);
 
     private readonly byte[] _knownSignInKey = RandomNumberGenerator.GetBytes(32);
 
     private readonly ConcurrentDictionary<int, CancellationTokenSource> _tokenCancellationSources = new();
-    private readonly ConcurrentDictionary<int, CancellationTokenSource> _attemptCancellationSources = new();
     private readonly Lock _ctsLock = new();
-    private readonly Lock _retryLock = new();
+    private readonly Lock _failuresLock = new();
 
     public void StoreActiveAccessToken(int userId, string jti, TimeSpan expiry)
     {
@@ -31,7 +30,7 @@ public sealed class SessionCacheService(IMemoryCache cache)
             return;
         }
 
-        var token = GetUserCancellationToken(userId, _tokenCancellationSources);
+        var token = GetUserCancellationToken(userId);
         var options = new MemoryCacheEntryOptions
         {
             AbsoluteExpirationRelativeToNow = expiry
@@ -61,88 +60,22 @@ public sealed class SessionCacheService(IMemoryCache cache)
         cache.Remove(BuildActiveTokenKey(userId, jti));
     }
 
-    public void IncreaseUserLoginRetries(int userId, IPAddress? clientAddress)
-    {
-        var key = BuildLoginAttemptsKey(userId, clientAddress);
-
-        lock (_retryLock)
-        {
-            var token = GetUserCancellationToken(userId, _attemptCancellationSources);
-            var currentCount = cache.TryGetValue(key, out int existing) ? existing : 0;
-
-            var options = new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = RetryWindow
-            };
-            options.AddExpirationToken(new CancellationChangeToken(token));
-
-            cache.Set(key, currentCount + 1, options);
-        }
-    }
-
-    public void ClearUserLoginRetries(int userId, IPAddress? clientAddress)
-    {
-        var key = BuildLoginAttemptsKey(userId, clientAddress);
-
-        lock (_retryLock)
-        {
-            cache.Remove(key);
-        }
-    }
-
-    public bool IsLockedUser(int userId, IPAddress? clientAddress)
-    {
-        var key = BuildLoginAttemptsKey(userId, clientAddress);
-
-        lock (_retryLock)
-        {
-            return cache.TryGetValue(key, out int attempts) && attempts >= Variables.LoginMaxRetries;
-        }
-    }
-
-    public void IncreaseUnknownUserLoginRetries(string? username, IPAddress? clientAddress)
-    {
-        var key = BuildUnknownUserLoginAttemptsKey(username, clientAddress);
-
-        lock (_retryLock)
-        {
-            var currentCount = cache.TryGetValue(key, out int existing) ? existing : 0;
-
-            var options = new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = RetryWindow
-            };
-
-            cache.Set(key, currentCount + 1, options);
-        }
-    }
-
-    public bool IsLockedUnknownUser(string? username, IPAddress? clientAddress)
-    {
-        var key = BuildUnknownUserLoginAttemptsKey(username, clientAddress);
-
-        lock (_retryLock)
-        {
-            return cache.TryGetValue(key, out int attempts) && attempts >= Variables.LoginMaxRetries;
-        }
-    }
-
     /// <summary>Counts a failed sign-in against the client address, whatever name it used.</summary>
     public void IncreaseClientLoginFailures(IPAddress? clientAddress)
     {
         var key = BuildClientFailuresKey(clientAddress);
 
-        lock (_retryLock)
+        lock (_failuresLock)
         {
             var currentCount = cache.TryGetValue(key, out int existing) ? existing : 0;
-            cache.Set(key, currentCount + 1, RetryWindow);
+            cache.Set(key, currentCount + 1, ClientFailureWindow);
         }
     }
 
     /// <summary>Whether the address had too many failed sign-ins, whatever names it used.</summary>
     public bool IsLockedClient(IPAddress? clientAddress)
     {
-        lock (_retryLock)
+        lock (_failuresLock)
         {
             return cache.TryGetValue(BuildClientFailuresKey(clientAddress), out int failures)
                    && failures >= Variables.LoginMaxFailuresPerClient;
@@ -174,26 +107,24 @@ public sealed class SessionCacheService(IMemoryCache cache)
     /// Only 16 bits are kept: one wrong password in 65,536 also matches, which is harmless here and makes the value
     /// useless for recovering the password from a copy of the memory.
     /// </summary>
-    private ushort FingerprintSignIn(string username, string password)
+    public ushort FingerprintSignIn(string username, string password)
         => BinaryPrimitives.ReadUInt16LittleEndian(
             HMACSHA256.HashData(_knownSignInKey, Encoding.UTF8.GetBytes($"{username}\0{password}")));
 
-    public void ClearAllUserLoginRetries(int userId)
+    public void RevokeUserAccessTokens(int userId)
     {
-        lock (_retryLock)
-        {
-            RotateUserCancellationSource(userId, _attemptCancellationSources);
-        }
-    }
+        CancellationTokenSource? previous = null;
 
-    public void RevokeUserAccessTokensAndRetries(int userId)
-    {
-        RotateUserCancellationSource(userId, _tokenCancellationSources);
-
-        lock (_retryLock)
+        lock (_ctsLock)
         {
-            RotateUserCancellationSource(userId, _attemptCancellationSources);
+            if (_tokenCancellationSources.TryGetValue(userId, out previous))
+            {
+                _tokenCancellationSources[userId] = new CancellationTokenSource();
+            }
         }
+
+        // Cancel outside the map lock and avoid disposing while concurrent readers may still register callbacks.
+        previous?.Cancel();
     }
 
     internal void ClearAll()
@@ -205,13 +136,7 @@ public sealed class SessionCacheService(IMemoryCache cache)
                 cts.Cancel();
             }
 
-            foreach (var cts in _attemptCancellationSources.Values)
-            {
-                cts.Cancel();
-            }
-
             _tokenCancellationSources.Clear();
-            _attemptCancellationSources.Clear();
         }
 
         if (cache is MemoryCache memoryCache)
@@ -220,54 +145,24 @@ public sealed class SessionCacheService(IMemoryCache cache)
         }
     }
 
-    private CancellationToken GetUserCancellationToken(
-        int userId,
-        ConcurrentDictionary<int, CancellationTokenSource> map)
+    private CancellationToken GetUserCancellationToken(int userId)
     {
         lock (_ctsLock)
         {
-            var cts = map.GetOrAdd(userId, _ => new CancellationTokenSource());
+            var cts = _tokenCancellationSources.GetOrAdd(userId, _ => new CancellationTokenSource());
             if (cts.IsCancellationRequested)
             {
                 cts = new CancellationTokenSource();
-                map[userId] = cts;
+                _tokenCancellationSources[userId] = cts;
             }
 
             return cts.Token;
         }
     }
 
-    private void RotateUserCancellationSource(
-        int userId,
-        ConcurrentDictionary<int, CancellationTokenSource> map)
-    {
-        CancellationTokenSource? previous = null;
-
-        lock (_ctsLock)
-        {
-            if (map.TryGetValue(userId, out previous))
-            {
-                map[userId] = new CancellationTokenSource();
-            }
-        }
-
-        // Cancel outside the map lock and avoid disposing while concurrent readers may still register callbacks.
-        previous?.Cancel();
-    }
-
     private static string BuildActiveTokenKey(int userId, string jti)
     {
         return $"active-token:{userId}:{jti}";
-    }
-
-    private static string BuildLoginAttemptsKey(int userId, IPAddress? clientAddress)
-    {
-        return $"login-attempts:{userId}:{NormalizeIpAddress(clientAddress)}";
-    }
-
-    private static string BuildUnknownUserLoginAttemptsKey(string? username, IPAddress? clientAddress)
-    {
-        return $"login-attempts:unknown:{HashName(username)}:{NormalizeIpAddress(clientAddress)}";
     }
 
     private static string BuildClientFailuresKey(IPAddress? clientAddress)
@@ -280,12 +175,7 @@ public sealed class SessionCacheService(IMemoryCache cache)
         return $"known-sign-in:{HashName(username)}:{NormalizeIpAddress(clientAddress)}";
     }
 
-    /// <summary>
-    /// The name is whatever an anonymous client sent, and a key can stay in memory for the whole retry window, so
-    /// keys hold a hash of the name: their size does not depend on the request. The name is taken exactly as sent,
-    /// as the account lookup does. If "Alice" and "alice" shared a count here, the sixth attempt would be answered
-    /// differently for a name that has an account.
-    /// </summary>
+    /// <summary>Keeps the size of a key independent of the name, which is whatever an anonymous client sent.</summary>
     private static string HashName(string? username)
     {
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(username ?? string.Empty)));
