@@ -8,7 +8,7 @@ public sealed record OutboundWebhookEvent(string EventKind, string Actor, string
 /// <summary>
 /// Hands Slack, Discord and Teams notifications to <see cref="OutboundWebhookWorker"/> so they are sent after the
 /// request that caused them has answered. The registry waits for MobyGuard's reply to every notification it sends
-/// (2s in the README's config) and resends the batch when it times out, so delivering to a slow chat endpoint
+/// (2s in docs/deployment.md) and resends the batch when it times out, so delivering to a slow chat endpoint
 /// inline produced duplicate audit rows and duplicate messages.
 /// </summary>
 public sealed class OutboundWebhookQueue(ILogger<OutboundWebhookQueue> logger)

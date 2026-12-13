@@ -3,7 +3,7 @@ using System.Net;
 namespace MobyGuard.Helpers;
 
 /// <summary>
-/// Scoped session coordinator managing in-memory active session JTIs and login lockout tracking.
+/// Scoped session coordinator managing in-memory active session JTIs and failed sign-ins per client address.
 /// </summary>
 public class SessionService(SessionCacheService cacheService)
 {
@@ -22,38 +22,33 @@ public class SessionService(SessionCacheService cacheService)
         cacheService.RevokeAccessToken(userId, jti);
     }
 
-    public void IncreaseUserLoginRetries(int userId, IPAddress? clientAddress)
+    public void IncreaseClientLoginFailures(IPAddress? clientAddress)
     {
-        cacheService.IncreaseUserLoginRetries(userId, clientAddress);
+        cacheService.IncreaseClientLoginFailures(clientAddress);
     }
 
-    public void ClearUserLoginRetries(int userId, IPAddress? clientAddress)
+    public bool IsLockedClient(IPAddress? clientAddress)
     {
-        cacheService.ClearUserLoginRetries(userId, clientAddress);
+        return cacheService.IsLockedClient(clientAddress);
     }
 
-    public bool IsLockedUser(int userId, IPAddress? clientAddress)
+    public void RememberSignIn(string username, string password, IPAddress? clientAddress)
     {
-        return cacheService.IsLockedUser(userId, clientAddress);
+        cacheService.RememberSignIn(username, password, clientAddress);
     }
 
-    public void IncreaseUnknownUserLoginRetries(string? username, IPAddress? clientAddress)
+    public bool IsKnownSignIn(string username, string password, IPAddress? clientAddress)
     {
-        cacheService.IncreaseUnknownUserLoginRetries(username, clientAddress);
+        return cacheService.IsKnownSignIn(username, password, clientAddress);
     }
 
-    public bool IsLockedUnknownUser(string? username, IPAddress? clientAddress)
+    public ushort FingerprintSignIn(string username, string password)
     {
-        return cacheService.IsLockedUnknownUser(username, clientAddress);
-    }
-
-    public void ClearAllUserLoginRetries(int userId)
-    {
-        cacheService.ClearAllUserLoginRetries(userId);
+        return cacheService.FingerprintSignIn(username, password);
     }
 
     public void DeleteUserEntries(int userId)
     {
-        cacheService.RevokeUserAccessTokensAndRetries(userId);
+        cacheService.RevokeUserAccessTokens(userId);
     }
 }

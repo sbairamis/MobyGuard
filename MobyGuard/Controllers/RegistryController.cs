@@ -11,8 +11,7 @@ namespace MobyGuard.Controllers;
 [Authorize(Roles = $"{Roles.Admin}, {Roles.User}")]
 public class RegistryController(
     RegistryRepository repository,
-    RegistryEventRepository events,
-    RegistryEventAuthenticator eventAuthenticator) : CustomBaseController
+    RegistryEventRepository events) : CustomBaseController
 {
     [HttpGet("repositories")]
     [ProducesResponseType(typeof(List<RegistryRepositoryDto>), StatusCodes.Status200OK)]
@@ -96,7 +95,10 @@ public class RegistryController(
         return HandleResult(result);
     }
 
+    // Keeps the server's default body limit: the registry sends an event again and again until it is accepted, so
+    // refusing a large one would hold back every event after it.
     [AllowAnonymous]
+    [RequireRegistryEventSecret]
     [HttpPost("events")]
     [ProducesResponseType(typeof(RegistryWebhookResultDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -104,11 +106,6 @@ public class RegistryController(
     public async Task<ActionResult<RegistryWebhookResultDto>> ReceiveWebhookEvents(
         [FromBody] RegistryEventEnvelopeDto? envelope)
     {
-        if (!eventAuthenticator.IsAuthorized(Request))
-        {
-            return HandleResult(Result.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials));
-        }
-
         var result = await events.ProcessEvents(envelope, HttpContext.Connection.RemoteIpAddress);
 
         return HandleResult(result);

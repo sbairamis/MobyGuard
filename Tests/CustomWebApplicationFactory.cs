@@ -78,6 +78,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
         File.WriteAllText(_keyPath, ecdsa.ExportPkcs8PrivateKeyPem());
     }
 
+    public TestClock Clock { get; } = new();
     public FakeDockerRegistryHandler RegistryHandler { get; } = new();
     public FakeOutboundWebhookHandler OutboundWebhookHandler { get; } = new();
 
@@ -91,6 +92,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
     public async Task ResetDatabaseAsync()
     {
         DatabaseFaults.Clear();
+        Clock.Reset();
 
         // Let the previous test's notifications finish, so they neither land in this test nor write to a reset database.
         await WaitForOutboundWebhooksAsync();
@@ -109,22 +111,20 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         DbInitializer.Initialize(dbContext);
 
-        SeedTestUsers(dbContext);
+        SeedTestUsers(dbContext, scope.ServiceProvider.GetRequiredService<PasswordHasher>());
     }
 
-    private static void SeedTestUsers(DatabaseContext context)
+    private static void SeedTestUsers(DatabaseContext context, PasswordHasher passwordHasher)
     {
         foreach (var userType in Enum.GetValues<PrimaryKeys.UserTypes>())
         {
-            var salt = PasswordHasher.GenerateSalt();
             var name = userType.ToString();
 
             context.Users.Add(new User
             {
                 Id = (int)userType,
                 Username = name,
-                Salt = salt,
-                Password = PasswordHasher.Hash(name.ToLowerInvariant(), salt),
+                Password = passwordHasher.Hash(name.ToLowerInvariant()),
                 IsActive = true,
                 UserTypeId = (int)userType,
                 CreatedAt = DateTime.UtcNow,
@@ -193,6 +193,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         builder.ConfigureTestServices(services =>
         {
+            services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<IStartupFilter>(new TestClientAddressStartupFilter());
 
             services.RemoveAll(typeof(DbContextOptions<DatabaseContext>));

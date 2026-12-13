@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MobyGuard.Auth;
@@ -173,9 +174,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(ResponseMessages.ServiceAccountCannotLogin, problem!.Detail);
 
         // Unknown username also returns 401 for the first LoginMaxRetries attempts and 429 afterwards
+        _factory.Clock.Freeze();
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            var unknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", "wrong-password");
+            var unknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", $"wrong-password-{i}");
             Assert.Equal(HttpStatusCode.Unauthorized, unknownAttempt.StatusCode);
         }
 
@@ -184,11 +186,84 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     }
 
     [Fact]
-    public async Task Login_Ipv6AddressesInSameNetwork_ShareLockout()
+    public async Task Login_WithALongUnknownName_IsLockedOutWithoutKeepingTheNameInMemory()
     {
+        _factory.Clock.Freeze();
+        var name = new string('n', 5_000);
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            await LoginFromAsync("2001:db8::1", "User", "wrongpassword");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, $"wrongpassword{i}")).StatusCode);
+        }
+
+        // The count belongs to this name only.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name + "n", "wrongpassword")).StatusCode);
+
+        var cache = Assert.IsType<MemoryCache>(_factory.Services.GetRequiredService<IMemoryCache>());
+        Assert.All(cache.Keys.OfType<string>(), key => Assert.InRange(key.Length, 1, 200));
+    }
+
+    /// <summary>
+    /// Sends the same series of wrong sign-ins for an existing and for an unknown name. The lockouts must not tell
+    /// them apart either, whatever spelling is tried first.
+    /// </summary>
+    [Theory]
+    [InlineData("USER", "GHOST")]
+    [InlineData("User ", "Ghost ")]
+    [InlineData("User", "Ghost")]
+    public async Task Login_AnswersAreTheSame_ForExistingAndUnknownNames(string existingVariant, string unknownVariant)
+    {
+        _factory.Clock.Freeze();
+
+        async Task<List<string>> AnswersAsync(string address, string variant, string name)
+        {
+            var answers = new List<string>();
+            foreach (var attempt in Enumerable.Repeat(variant, Variables.LoginMaxRetries).Append(name).Append(variant))
+            {
+                var response = await LoginFromAsync(address, attempt, $"wrongpassword{answers.Count}");
+                var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+                answers.Add($"{response.StatusCode} {problem!.Title} {problem.Detail}");
+            }
+
+            return answers;
+        }
+
+        var existing = await AnswersAsync("203.0.113.41", existingVariant, "User");
+        var unknown = await AnswersAsync("203.0.113.42", unknownVariant, "Ghost");
+
+        Assert.Equal(unknown, existing);
+        Assert.StartsWith($"{HttpStatusCode.Unauthorized} Unauthorized {ResponseMessages.InvalidCredentials}", existing[0]);
+        Assert.StartsWith(HttpStatusCode.TooManyRequests.ToString(), existing[^1]);
+    }
+
+    /// <summary>Needs a real server: the test server does not apply request size limits.</summary>
+    [Theory]
+    [InlineData("login")]
+    [InlineData("setup")]
+    [InlineData("verify-setup-token")]
+    public async Task AnonymousEndpoints_RefuseAnOversizedBody(string endpoint)
+    {
+        await using var server = _factory.WithWebHostBuilder(_ => { });
+        server.UseKestrel(0);
+        using var client = server.CreateClient();
+
+        var big = new string('x', 64 * 1024);
+        var response = await client.PostAsJsonAsync(
+            $"/api/v1/User/{endpoint}",
+            new { Username = big, Password = "irrelevant", SetupToken = "irrelevant" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Login_Ipv6AddressesInSameNetwork_ShareLockout()
+    {
+        // A new name each time, so that only the address reaches its limit.
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
+        {
+            await LoginFromAsync("2001:db8::1", $"guess-{i}", "wrongpassword");
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("2001:db8::2", "User", "user")).StatusCode);
@@ -222,9 +297,10 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(HttpStatusCode.OK, (await otherSessionClient.GetAsync("/api/v1/User/me", TestContext.Current.CancellationToken)).StatusCode);
 
         // Lock the account from another IP after login
+        _factory.Clock.Freeze();
         for (var i = 0; i < Variables.LoginMaxRetries; i++)
         {
-            await LoginFromAsync("198.51.100.77", "User", "wrongpassword");
+            await LoginFromAsync("198.51.100.77", "User", $"wrongpassword{i}");
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("198.51.100.77", "User", "user")).StatusCode);
@@ -610,6 +686,88 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
         Assert.Equal(HttpStatusCode.OK, (await LoginFromAsync("203.0.113.55", "User", "Adm1n#ResetPass9")).StatusCode);
     }
 
+    /// <summary>
+    /// Changes to an account can arrive while its password is still being checked for a sign-in. Whichever finishes
+    /// first, the account must not be left with a session the change should have ended. The delays move the change
+    /// through the time the check takes.
+    /// </summary>
+    [Theory]
+    [InlineData("deactivate")]
+    [InlineData("demote")]
+    [InlineData("reset")]
+    [InlineData("delete")]
+    public async Task SignInDuringAnAccountChange_NeverLeavesASessionTheChangeShouldHaveEnded(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var delay in new[] { 0, 15, 30, 60 })
+        {
+            var username = $"race-{change}-{delay}";
+            var id = await AddUserAsync(adminClient, username, RacePassword, PrimaryKeys.UserTypes.Admin);
+
+            using var client = _factory.CreateClient();
+            var signIn = client.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = RacePassword }, ct);
+            await Task.Delay(delay, ct);
+
+            var changed = change switch
+            {
+                "deactivate" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}", new UpdateUserDto { Username = username, UserTypeId = (int)PrimaryKeys.UserTypes.Admin, IsActive = false }, ct),
+                "demote" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}", new UpdateUserDto { Username = username, UserTypeId = (int)PrimaryKeys.UserTypes.User, IsActive = true }, ct),
+                "reset" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}/password", new ResetPasswordDto { Password = "Reset-Pass-5521y!" }, ct),
+                _ => await adminClient.DeleteAsync($"/api/v1/User/{id}", ct)
+            };
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+            await signIn;
+
+            // A demoted user may still sign in, but only with the new role.
+            var adminOnly = await client.GetAsync("/api/v1/User", ct);
+            Assert.True(
+                adminOnly.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                $"After '{change}' {delay} ms into the sign-in, the account still had administrator access ({adminOnly.StatusCode}).");
+        }
+    }
+
+    [Fact]
+    public async Task PasswordResetDuringTheUsersOwnPasswordChange_AlwaysWins()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var delay in new[] { 0, 15, 30, 60 })
+        {
+            var username = $"change-race-{delay}";
+            var id = await AddUserAsync(adminClient, username, RacePassword, PrimaryKeys.UserTypes.User);
+            using var client = _factory.CreateClient();
+            (await client.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = RacePassword }, ct)).EnsureSuccessStatusCode();
+
+            var ownChange = client.PutAsJsonAsync("/api/v1/User/me/password", new ChangePasswordDto { CurrentPassword = RacePassword, Password = "Own-Change-8842z!" }, ct);
+            await Task.Delay(delay, ct);
+            var reset = await adminClient.PutAsJsonAsync($"/api/v1/User/{id}/password", new ResetPasswordDto { Password = "Reset-Pass-5521y!" }, ct);
+            Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+            await ownChange;
+
+            using var other = _factory.CreateClient();
+            var withReset = await other.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = "Reset-Pass-5521y!" }, ct);
+            Assert.True(withReset.IsSuccessStatusCode, $"The reset was lost when it came {delay} ms into the user's own change.");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/User/me", ct)).StatusCode);
+        }
+    }
+
+    private const string RacePassword = "Race-Pass-9173x!";
+
+    private static async Task<int> AddUserAsync(HttpClient adminClient, string username, string password, PrimaryKeys.UserTypes type)
+    {
+        var response = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto { Username = username, Password = password, UserTypeId = (int)type },
+            TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var user = await response.Content.ReadFromJsonAsync<UserDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(user);
+        return user.Id;
+    }
+
     [Fact]
     public async Task PasswordPolicy_And_Blacklist_AreEnforcedAcrossSetupAddChangeAndReset()
     {
@@ -874,12 +1032,13 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var client = strictFactory.CreateClient();
 
-        // MobyGuard uses the connection's address only: rotating X-Forwarded-For values must not bypass the lockout.
-        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        // MobyGuard uses the connection's address only: rotating X-Forwarded-For values must not bypass the limit per
+        // address. A new name each time, so that no account reaches its own.
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
             {
-                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = "wrong-password" })
+                Content = JsonContent.Create(new LoginUserDto { Username = $"guess-{i}", Password = "wrong-password" })
             };
             req.Headers.Add("X-Forwarded-For", $"198.51.100.{i + 1}");
 
@@ -901,11 +1060,11 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
     public async Task ForwardedHeaders_FromAProxyOnAPrivateNetwork_SetTheClientAddressAndScheme()
     {
         // A reverse proxy on a Docker network (172.16.0.0/12) terminates TLS and forwards two different clients.
-        async Task<HttpResponseMessage> LoginThroughProxyAsync(string clientAddress, string password)
+        async Task<HttpResponseMessage> LoginThroughProxyAsync(string clientAddress, string username, string password)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/User/login")
             {
-                Content = JsonContent.Create(new LoginUserDto { Username = "User", Password = password })
+                Content = JsonContent.Create(new LoginUserDto { Username = username, Password = password })
             };
             req.Headers.Add(CustomWebApplicationFactory.TestClientAddressHeader, "172.20.0.10");
             req.Headers.Add("X-Forwarded-For", clientAddress);
@@ -913,14 +1072,14 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
             return await _factory.CreateClient().SendAsync(req, TestContext.Current.CancellationToken);
         }
 
-        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        for (var i = 0; i < Variables.LoginMaxFailuresPerClient; i++)
         {
-            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginThroughProxyAsync("198.51.100.71", "wrong-password")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginThroughProxyAsync("198.51.100.71", $"guess-{i}", "wrong-password")).StatusCode);
         }
 
         // The client that guessed is locked out; another client behind the same proxy is not.
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginThroughProxyAsync("198.51.100.71", "user")).StatusCode);
-        var otherClient = await LoginThroughProxyAsync("198.51.100.72", "user");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginThroughProxyAsync("198.51.100.71", "User", "user")).StatusCode);
+        var otherClient = await LoginThroughProxyAsync("198.51.100.72", "User", "user");
         Assert.Equal(HttpStatusCode.OK, otherClient.StatusCode);
 
         // The proxy reached by the browser used https: the session cookie is Secure and HSTS is sent.

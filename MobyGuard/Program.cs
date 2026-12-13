@@ -23,6 +23,7 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
                        ?? throw new InvalidOperationException("Connection string 'DefaultConnection' could not be found.");
 
 builder.Services.AddValidatedOptions<RegistryTokenOptions>();
+builder.Services.AddValidatedOptions<PasswordOptions>();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
@@ -63,6 +64,7 @@ builder.Services.AddSingleton<RegistryTokenSigner>();
 builder.Services.AddHttpClient("DockerRegistry", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
+    client.MaxResponseContentBufferSize = RegistryProtocol.MaxResponseBytes;
 });
 
 builder.Services.AddHttpClient("OutboundWebhook", client =>
@@ -101,6 +103,10 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<SessionCacheService>();
 builder.Services.AddSingleton<SetupTokenService>();
 builder.Services.AddScoped<SessionService>();
+builder.Services.AddSingleton<PasswordHasher>();
+builder.Services.AddSingleton<PasswordCheckLimiter>();
+builder.Services.AddSingleton<SignInLockout>();
+builder.Services.AddScoped<KnownClientService>();
 builder.Services.AddScoped<CredentialVerifier>();
 builder.Services.AddSingleton<RegistryEventAuthenticator>();
 
@@ -201,6 +207,8 @@ using (var scope = app.Services.CreateScope())
     dbContext.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 
     DbInitializer.Initialize(dbContext);
+
+    PasswordHashInitializer.Initialize(dbContext, services.GetRequiredService<PasswordHasher>(), app.Logger);
 
     if (!dbContext.Users.Any())
     {

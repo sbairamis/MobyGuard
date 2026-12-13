@@ -15,7 +15,7 @@ namespace MobyGuard.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("MobyGuard.Database.Models.AuditLog", b =>
                 {
@@ -106,6 +106,24 @@ namespace MobyGuard.Migrations
                         .IsUnique();
 
                     b.ToTable("ImagePullCounts");
+                });
+
+            modelBuilder.Entity("MobyGuard.Database.Models.KnownClient", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Client")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("LastSignInAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "Client");
+
+                    b.HasIndex("LastSignInAt");
+
+                    b.ToTable("KnownClients");
                 });
 
             modelBuilder.Entity("MobyGuard.Database.Models.RepositoryPermission", b =>
@@ -333,6 +351,17 @@ namespace MobyGuard.Migrations
                         .IsUnique();
 
                     b.ToTable("WebhookSubscriptions");
+                });
+
+            modelBuilder.Entity("MobyGuard.Database.Models.KnownClient", b =>
+                {
+                    b.HasOne("MobyGuard.Database.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("MobyGuard.Database.Models.RepositoryPermission", b =>
