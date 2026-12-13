@@ -109,10 +109,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
 
         DbInitializer.Initialize(dbContext);
 
-        SeedTestUsers(dbContext);
+        SeedTestUsers(dbContext, scope.ServiceProvider.GetRequiredService<PasswordHasher>());
     }
 
-    private static void SeedTestUsers(DatabaseContext context)
+    private static void SeedTestUsers(DatabaseContext context, PasswordHasher passwordHasher)
     {
         foreach (var userType in Enum.GetValues<PrimaryKeys.UserTypes>())
         {
@@ -124,7 +124,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
                 Id = (int)userType,
                 Username = name,
                 Salt = salt,
-                Password = PasswordHasher.Hash(name.ToLowerInvariant(), salt),
+                Password = passwordHasher.Hash(name.ToLowerInvariant(), salt),
                 IsActive = true,
                 UserTypeId = (int)userType,
                 CreatedAt = DateTime.UtcNow,

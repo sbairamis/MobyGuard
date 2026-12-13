@@ -10,13 +10,30 @@ namespace MobyGuard.Auth;
 
 /// <summary>
 /// Checks a username and password for both ways of signing in: the web dashboard and <c>docker login</c>.
-/// Applies the sign-in lockout and counts failures; clearing the count after a successful sign-in is left to the
-/// caller, which may still refuse the account for its own reasons.
+/// Applies the sign-in lockouts and counts failures; clearing an account's count after a successful sign-in is left
+/// to the caller, which may still refuse the account for its own reasons.
 /// </summary>
-public class CredentialVerifier(DatabaseContext context, SessionService sessionService)
+public class CredentialVerifier(
+    DatabaseContext context,
+    SessionService sessionService,
+    PasswordHasher passwordHasher,
+    PasswordCheckLimiter passwordCheckLimiter)
 {
     public async Task<Result<User>> VerifyAsync(string username, string password, IPAddress? clientAddress)
     {
+        if (sessionService.IsLockedClient(username, clientAddress))
+        {
+            return Result<User>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
+        }
+
+        using var turn = await passwordCheckLimiter.WaitForTurnAsync(clientAddress);
+
+        // Asks again, because checks that were ahead in the queue may have used up the limit.
+        if (!turn.IsAcquired || sessionService.IsLockedClient(username, clientAddress))
+        {
+            return Result<User>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
+        }
+
         var user = await context.Users
             .Include(u => u.UserType)
             .FirstOrDefaultAsync(u => u.Username == username);
@@ -29,8 +46,9 @@ public class CredentialVerifier(DatabaseContext context, SessionService sessionS
             }
 
             // Spend the same time as a real check so a response time does not reveal whether the account exists.
-            PasswordHasher.VerifyDummy(password);
+            passwordHasher.VerifyDummy(password);
             sessionService.IncreaseUnknownUserLoginRetries(username, clientAddress);
+            sessionService.IncreaseClientLoginFailures(clientAddress);
 
             return Result<User>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
@@ -40,9 +58,10 @@ public class CredentialVerifier(DatabaseContext context, SessionService sessionS
             return Result<User>.Failure(RepositoryStatus.TooManyRequests, ResponseMessages.TooManyRequests);
         }
 
-        if (!PasswordHasher.Verify(password, user.Salt, user.Password))
+        if (!passwordHasher.Verify(password, user.Salt, user.Password))
         {
             sessionService.IncreaseUserLoginRetries(user.Id, clientAddress);
+            sessionService.IncreaseClientLoginFailures(clientAddress);
 
             return Result<User>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
@@ -51,6 +70,8 @@ public class CredentialVerifier(DatabaseContext context, SessionService sessionS
         {
             return Result<User>.Failure(RepositoryStatus.Forbidden, ResponseMessages.UserIsInactive);
         }
+
+        sessionService.RememberSignIn(username, clientAddress);
 
         return Result<User>.Success(user);
     }

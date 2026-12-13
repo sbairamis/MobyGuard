@@ -23,11 +23,18 @@ public partial class UserRepository(
     IHttpContextAccessor httpContextAccessor,
     SessionService sessionService,
     CredentialVerifier credentialVerifier,
+    PasswordHasher passwordHasher,
     SetupTokenService setupTokenService,
     AuditService audit,
     TimeProvider timeProvider)
 {
     private const int RootAdminUserId = 1;
+
+    /// <summary>
+    /// Held while an account is changed and its sessions are ended, and while a session is started. Checking a
+    /// password takes long enough for an administrator to change the account meanwhile, so whoever starts a session
+    /// reads the account again under this lock (<see cref="ReadVerifiedAccountAsync"/>).
+    /// </summary>
     private static readonly SemaphoreSlim UserMutationLock = new(1, 1);
     private static readonly HashSet<string> ReservedUsernames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -134,7 +141,7 @@ public partial class UserRepository(
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = PasswordHasher.Hash(dto.Password, salt),
+                Password = passwordHasher.Hash(dto.Password, salt),
                 Salt = salt,
                 IsActive = true,
                 UserTypeId = adminType.Id,
@@ -181,32 +188,67 @@ public partial class UserRepository(
             return Result<LoginResponseDto>.Failure(verified.Status, verified.ResponseMessage);
         }
 
-        if (string.Equals(user.UserType?.Type, Roles.Service, StringComparison.OrdinalIgnoreCase))
+        await UserMutationLock.WaitAsync();
+        try
         {
-            return Result<LoginResponseDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.ServiceAccountCannotLogin);
+            var current = await ReadVerifiedAccountAsync(user);
+            if (current.Data is not { } account)
+            {
+                return Result<LoginResponseDto>.Failure(current.Status, current.ResponseMessage);
+            }
+
+            var role = account.UserType!.Type;
+            if (string.Equals(role, Roles.Service, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<LoginResponseDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.ServiceAccountCannotLogin);
+            }
+
+            sessionService.ClearUserLoginRetries(account.Id, clientAddress);
+
+            user.LastLogin = timeProvider.GetUtcNow().UtcDateTime;
+
+            audit.Record(
+                AuditLogEnums.Description.Login_Succeeded,
+                actor: new AuditActor(account.Id, account.Username),
+                clientAddress: clientAddress);
+
+            await context.SaveChangesAsync();
+
+            await IssueAuthCookie(account.Id, account.Username, role);
+
+            return Result<LoginResponseDto>.Success(new LoginResponseDto
+            {
+                Id = account.Id,
+                Username = account.Username,
+                UserType = role
+            });
+        }
+        finally
+        {
+            UserMutationLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reads an account again after its password was verified, and fails when that check no longer counts: the
+    /// account was deleted or deactivated, or its password changed. Call it while holding
+    /// <see cref="UserMutationLock"/>, and take the name and role for a new session from the returned account.
+    /// </summary>
+    private async Task<Result<User>> ReadVerifiedAccountAsync(User verified)
+    {
+        var current = await context.Users
+            .AsNoTracking()
+            .Include(u => u.UserType)
+            .FirstOrDefaultAsync(u => u.Id == verified.Id);
+
+        if (current is null || !string.Equals(current.Password, verified.Password, StringComparison.Ordinal))
+        {
+            return Result<User>.Failure(RepositoryStatus.Unauthorized, ResponseMessages.InvalidCredentials);
         }
 
-        sessionService.ClearUserLoginRetries(user.Id, clientAddress);
-
-        user.LastLogin = timeProvider.GetUtcNow().UtcDateTime;
-
-        audit.Record(
-            AuditLogEnums.Description.Login_Succeeded,
-            actor: new AuditActor(user.Id, user.Username),
-            clientAddress: clientAddress);
-
-        await context.SaveChangesAsync();
-
-        await IssueAuthCookie(user.Id, user.Username, user.UserType!.Type);
-
-        var loginResponseDto = new LoginResponseDto
-        {
-            Id = user.Id,
-            Username = user.Username,
-            UserType = user.UserType!.Type
-        };
-
-        return Result<LoginResponseDto>.Success(loginResponseDto);
+        return current.IsActive
+            ? Result<User>.Success(current)
+            : Result<User>.Failure(RepositoryStatus.Forbidden, ResponseMessages.UserIsInactive);
     }
 
     public async Task<Result> Logout(int callerId, string? jti)
@@ -311,7 +353,7 @@ public partial class UserRepository(
             var user = new User
             {
                 Username = normalizedUsername,
-                Password = PasswordHasher.Hash(addUserDto.Password, salt),
+                Password = passwordHasher.Hash(addUserDto.Password, salt),
                 Salt = salt,
                 IsActive = true,
                 Description = description,
@@ -477,7 +519,7 @@ public partial class UserRepository(
         }
 
         if (string.IsNullOrEmpty(changePasswordDto.CurrentPassword)
-            || !PasswordHasher.Verify(changePasswordDto.CurrentPassword, user.Salt, user.Password))
+            || !passwordHasher.Verify(changePasswordDto.CurrentPassword, user.Salt, user.Password))
         {
             return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidCurrentPassword);
         }
@@ -488,19 +530,53 @@ public partial class UserRepository(
             return Result.Failure(RepositoryStatus.BadRequest, passwordError);
         }
 
-        audit.Record(
-            AuditLogEnums.Description.Password_Changed,
-            target: user.Username,
-            targetUserId: user.Id);
+        // Hashed before taking the lock, so that password changes do not hold up every sign-in.
+        var newPassword = HashNewPassword(changePasswordDto.Password);
 
-        await SetPassword(user, changePasswordDto.Password, invalidateSessions: true);
+        await UserMutationLock.WaitAsync();
+        try
+        {
+            // An administrator may have reset the password or deactivated the account while the current password was
+            // being checked. That decision stands.
+            var current = await ReadVerifiedAccountAsync(user);
+            if (current.Data is not { } account)
+            {
+                return current.Status == RepositoryStatus.Unauthorized
+                    ? Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidCurrentPassword)
+                    : Result.Failure(current.Status, current.ResponseMessage);
+            }
 
-        await IssueAuthCookie(user.Id, user.Username, user.UserType!.Type);
+            audit.Record(
+                AuditLogEnums.Description.Password_Changed,
+                target: account.Username,
+                targetUserId: account.Id);
 
-        return Result.Success();
+            await SetPassword(user, newPassword);
+
+            await IssueAuthCookie(account.Id, account.Username, account.UserType!.Type);
+
+            return Result.Success();
+        }
+        finally
+        {
+            UserMutationLock.Release();
+        }
     }
 
     public async Task<Result> ResetPassword(int id, ResetPasswordDto resetPasswordDto, int callerId)
+    {
+        await UserMutationLock.WaitAsync();
+        try
+        {
+            return await ResetPasswordCoreAsync(id, resetPasswordDto, callerId);
+        }
+        finally
+        {
+            UserMutationLock.Release();
+        }
+    }
+
+    private async Task<Result> ResetPasswordCoreAsync(int id, ResetPasswordDto resetPasswordDto, int callerId)
     {
         var user = await context.Users.FindAsync(id);
 
@@ -525,12 +601,25 @@ public partial class UserRepository(
             target: user.Username,
             targetUserId: user.Id);
 
-        await SetPassword(user, resetPasswordDto.Password, invalidateSessions: true);
+        await SetPassword(user, HashNewPassword(resetPasswordDto.Password));
 
         return Result.Success();
     }
 
     public async Task<Result> DeleteById(int id, int callerId)
+    {
+        await UserMutationLock.WaitAsync();
+        try
+        {
+            return await DeleteByIdCoreAsync(id, callerId);
+        }
+        finally
+        {
+            UserMutationLock.Release();
+        }
+    }
+
+    private async Task<Result> DeleteByIdCoreAsync(int id, int callerId)
     {
         var user = await context.Users.FindAsync(id);
 
@@ -573,24 +662,22 @@ public partial class UserRepository(
         return Result.Success();
     }
 
-    private async Task SetPassword(User user, string newPassword, bool invalidateSessions)
+    private (string Hash, string Salt) HashNewPassword(string password)
     {
         var salt = PasswordHasher.GenerateSalt();
+        return (passwordHasher.Hash(password, salt), salt);
+    }
 
-        user.Salt = salt;
-        user.Password = PasswordHasher.Hash(newPassword, salt);
+    /// <summary>Stores a new password and ends every session of the account. Requires <see cref="UserMutationLock"/>.</summary>
+    private async Task SetPassword(User user, (string Hash, string Salt) newPassword)
+    {
+        user.Salt = newPassword.Salt;
+        user.Password = newPassword.Hash;
         user.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         await context.SaveChangesAsync();
 
-        if (invalidateSessions)
-        {
-            sessionService.DeleteUserEntries(user.Id);
-        }
-        else
-        {
-            sessionService.ClearAllUserLoginRetries(user.Id);
-        }
+        sessionService.DeleteUserEntries(user.Id);
     }
 
     private async Task IssueAuthCookie(int userId, string username, string role)

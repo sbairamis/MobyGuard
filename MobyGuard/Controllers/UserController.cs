@@ -10,6 +10,10 @@ namespace MobyGuard.Controllers;
 [Authorize]
 public class UserController(UserRepository repository) : CustomBaseController
 {
+    /// <summary>Largest body accepted from a client that has not signed in. A name, a password and a setup token
+    /// need far less.</summary>
+    private const int MaxAnonymousRequestBytes = 16 * 1024;
+
     [HttpGet("setup-status")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(SetupStatusDto), StatusCodes.Status200OK)]
@@ -23,6 +27,7 @@ public class UserController(UserRepository repository) : CustomBaseController
 
     [HttpPost("verify-setup-token")]
     [AllowAnonymous]
+    [RequestSizeLimit(MaxAnonymousRequestBytes)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
@@ -36,6 +41,7 @@ public class UserController(UserRepository repository) : CustomBaseController
 
     [HttpPost("setup")]
     [AllowAnonymous]
+    [RequestSizeLimit(MaxAnonymousRequestBytes)]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -66,9 +72,11 @@ public class UserController(UserRepository repository) : CustomBaseController
 
     [HttpPost("login")]
     [AllowAnonymous]
+    [RequestSizeLimit(MaxAnonymousRequestBytes)]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<LoginResponseDto>> Login(LoginUserDto loginUserDto)

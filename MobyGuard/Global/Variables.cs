@@ -7,6 +7,9 @@ public static class Variables
     public static string AppVersion { get; } = ResolveAppVersion();
     public static int LoginMaxRetries { get; } = 5;
     public static int LoginRetriesExpiryMinutes { get; } = 30;
+
+    /// <summary>Failed sign-ins from one client address, for any names, before the address is refused.</summary>
+    public static int LoginMaxFailuresPerClient { get; } = 50;
     public static int SessionExpiryDays { get; } = 7;
     public static int AuditLogRetentionDays { get; } = 90;
 

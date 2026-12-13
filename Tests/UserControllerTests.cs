@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MobyGuard.Auth;
@@ -181,6 +182,44 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         var lockedUnknownAttempt = await LoginFromAsync("203.0.113.199", "nonexistent_account", "wrong-password");
         Assert.Equal(HttpStatusCode.TooManyRequests, lockedUnknownAttempt.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_WithALongUnknownName_IsLockedOutWithoutKeepingTheNameInMemory()
+    {
+        var name = new string('n', 5_000);
+        for (var i = 0; i < Variables.LoginMaxRetries; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name, "wrongpassword")).StatusCode);
+        }
+
+        // The count ignores case and surrounding spaces, and belongs to this name only.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginFromAsync("203.0.113.40", $" {name.ToUpperInvariant()} ", "wrongpassword")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginFromAsync("203.0.113.40", name + "n", "wrongpassword")).StatusCode);
+
+        var cache = Assert.IsType<MemoryCache>(_factory.Services.GetRequiredService<IMemoryCache>());
+        Assert.All(cache.Keys.OfType<string>(), key => Assert.InRange(key.Length, 1, 200));
+    }
+
+    /// <summary>Needs a real server: the test server does not apply request size limits.</summary>
+    [Theory]
+    [InlineData("login")]
+    [InlineData("setup")]
+    [InlineData("verify-setup-token")]
+    public async Task AnonymousEndpoints_RefuseAnOversizedBody(string endpoint)
+    {
+        await using var server = _factory.WithWebHostBuilder(_ => { });
+        server.UseKestrel(0);
+        using var client = server.CreateClient();
+
+        var big = new string('x', 64 * 1024);
+        var response = await client.PostAsJsonAsync(
+            $"/api/v1/User/{endpoint}",
+            new { Username = big, Password = "irrelevant", SetupToken = "irrelevant" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
@@ -608,6 +647,88 @@ public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, I
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await userClient.GetAsync("/api/v1/User/me", TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await LoginFromAsync("203.0.113.55", "User", "Adm1n#ResetPass9")).StatusCode);
+    }
+
+    /// <summary>
+    /// Changes to an account can arrive while its password is still being checked for a sign-in. Whichever finishes
+    /// first, the account must not be left with a session the change should have ended. The delays move the change
+    /// through the time the check takes.
+    /// </summary>
+    [Theory]
+    [InlineData("deactivate")]
+    [InlineData("demote")]
+    [InlineData("reset")]
+    [InlineData("delete")]
+    public async Task SignInDuringAnAccountChange_NeverLeavesASessionTheChangeShouldHaveEnded(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var delay in new[] { 0, 15, 30, 60 })
+        {
+            var username = $"race-{change}-{delay}";
+            var id = await AddUserAsync(adminClient, username, RacePassword, PrimaryKeys.UserTypes.Admin);
+
+            using var client = _factory.CreateClient();
+            var signIn = client.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = RacePassword }, ct);
+            await Task.Delay(delay, ct);
+
+            var changed = change switch
+            {
+                "deactivate" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}", new UpdateUserDto { Username = username, UserTypeId = (int)PrimaryKeys.UserTypes.Admin, IsActive = false }, ct),
+                "demote" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}", new UpdateUserDto { Username = username, UserTypeId = (int)PrimaryKeys.UserTypes.User, IsActive = true }, ct),
+                "reset" => await adminClient.PutAsJsonAsync($"/api/v1/User/{id}/password", new ResetPasswordDto { Password = "Reset-Pass-5521y!" }, ct),
+                _ => await adminClient.DeleteAsync($"/api/v1/User/{id}", ct)
+            };
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+            await signIn;
+
+            // A demoted user may still sign in, but only with the new role.
+            var adminOnly = await client.GetAsync("/api/v1/User", ct);
+            Assert.True(
+                adminOnly.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+                $"After '{change}' {delay} ms into the sign-in, the account still had administrator access ({adminOnly.StatusCode}).");
+        }
+    }
+
+    [Fact]
+    public async Task PasswordResetDuringTheUsersOwnPasswordChange_AlwaysWins()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var delay in new[] { 0, 15, 30, 60 })
+        {
+            var username = $"change-race-{delay}";
+            var id = await AddUserAsync(adminClient, username, RacePassword, PrimaryKeys.UserTypes.User);
+            using var client = _factory.CreateClient();
+            (await client.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = RacePassword }, ct)).EnsureSuccessStatusCode();
+
+            var ownChange = client.PutAsJsonAsync("/api/v1/User/me/password", new ChangePasswordDto { CurrentPassword = RacePassword, Password = "Own-Change-8842z!" }, ct);
+            await Task.Delay(delay, ct);
+            var reset = await adminClient.PutAsJsonAsync($"/api/v1/User/{id}/password", new ResetPasswordDto { Password = "Reset-Pass-5521y!" }, ct);
+            Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+            await ownChange;
+
+            using var other = _factory.CreateClient();
+            var withReset = await other.PostAsJsonAsync("/api/v1/User/login", new LoginUserDto { Username = username, Password = "Reset-Pass-5521y!" }, ct);
+            Assert.True(withReset.IsSuccessStatusCode, $"The reset was lost when it came {delay} ms into the user's own change.");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/User/me", ct)).StatusCode);
+        }
+    }
+
+    private const string RacePassword = "Race-Pass-9173x!";
+
+    private static async Task<int> AddUserAsync(HttpClient adminClient, string username, string password, PrimaryKeys.UserTypes type)
+    {
+        var response = await adminClient.PostAsJsonAsync(
+            "/api/v1/User",
+            new AddUserDto { Username = username, Password = password, UserTypeId = (int)type },
+            TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        var user = await response.Content.ReadFromJsonAsync<UserDto>(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(user);
+        return user.Id;
     }
 
     [Fact]
