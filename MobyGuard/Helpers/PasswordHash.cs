@@ -15,7 +15,7 @@ internal sealed record PasswordHash(int Iterations, string? KeyId, byte[] Salt, 
     private const string Method = "pbkdf2-sha512";
     private const string PepperedMethod = "pbkdf2-sha512-hmac-sha256";
 
-    /// <summary>What v1.1.0 to v2.0.0 used. They did not record it.</summary>
+    /// <summary>What v1.1.0 to v2.2.0 used. They did not record it.</summary>
     private const int SeparateColumnsIterations = 220_000;
 
     public override string ToString()
