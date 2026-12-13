@@ -287,6 +287,54 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     }
 
     [Fact]
+    public async Task ExecutePolicy_KeepsAPlatformImageThatAKeptMultiPlatformTagConsistsOf()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // v1.0.0 points straight at the linux/amd64 image of multi-arch, as CI does when it tags each platform.
+        _factory.RegistryHandler.AddDemoTag("multi-arch");
+        var policy = await CreatePolicyAsync(adminClient, "Multi Platform", maxAgeDays: 7, protectedTagPatterns: "multi-arch");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+
+        Assert.Equal(0, report.DeletedDigestsCount);
+        var item = Assert.Single(report.Items, i => i.Tag == "v1.0.0");
+        Assert.Equal(("SkippedSharedDigest", "Part of multi-platform tag 'multi-arch', which is kept"), (item.Action, item.Reason));
+        Assert.DoesNotContain(_factory.RegistryHandler.RequestLog, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecutePolicy_KeepsAPlatformImageUsedThroughANestedIndex_AndDeletesNothingWhenThatIndexCannotBeRead()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        const string outerDigest = "sha256:c111111111111111111111111111111111111111111111111111111111111111";
+        const string innerDigest = "sha256:c222222222222222222222222222222222222222222222222222222222222222";
+        _factory.RegistryHandler.SetRawDemoManifest(outerDigest, IndexMediaType, IndexOf(IndexMediaType, innerDigest), tag: "bundle");
+        _factory.RegistryHandler.SetRawDemoManifest(
+            innerDigest, IndexMediaType, IndexOf("application/vnd.oci.image.manifest.v1+json", FakeDockerRegistryHandler.DemoDigest));
+        var policy = await CreatePolicyAsync(adminClient, "Nested Index", maxAgeDays: 7, protectedTagPatterns: "bundle");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal("SkippedSharedDigest", Assert.Single(report.Items, i => i.Tag == "v1.0.0").Action);
+
+        _factory.RegistryHandler.FailRequests(path => path.EndsWith(innerDigest, StringComparison.Ordinal));
+        report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(1, report.SkippedRepositoriesCount);
+        Assert.DoesNotContain(_factory.RegistryHandler.RequestLog, r => r.StartsWith("DELETE", StringComparison.Ordinal));
+    }
+
+    private const string IndexMediaType = "application/vnd.oci.image.index.v1+json";
+
+    private static string IndexOf(string entryMediaType, string entryDigest) => $$"""
+        {
+          "schemaVersion": 2,
+          "mediaType": "{{IndexMediaType}}",
+          "manifests": [{ "mediaType": "{{entryMediaType}}", "size": 512, "digest": "{{entryDigest}}" }]
+        }
+        """;
+
+    [Fact]
     public async Task ExecutePolicy_WhenAnImageConfigCannotBeRead_DoesNotTreatTheImageAsOldest()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);

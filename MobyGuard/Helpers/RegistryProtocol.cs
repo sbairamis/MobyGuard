@@ -105,6 +105,11 @@ public static partial class RegistryProtocol
         return (tags, !string.IsNullOrEmpty(nextTagsUrl));
     }
 
+    /// <summary>Whether a manifest of this type lists other manifests (a multi-platform image) instead of layers.</summary>
+    internal static bool IsIndexMediaType(string? mediaType)
+        => string.Equals(mediaType, "application/vnd.oci.image.index.v1+json", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(mediaType, "application/vnd.docker.distribution.manifest.list.v2+json", StringComparison.OrdinalIgnoreCase);
+
     internal static List<RegistryPlatformDto> ParsePlatforms(JsonElement manifestsElement)
     {
         var platforms = new List<RegistryPlatformDto>();

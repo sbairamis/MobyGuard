@@ -432,7 +432,7 @@ public class RetentionPolicyRepository(
         executionResult.EvaluatedTagsCount += scan.Tags.Count;
 
         var images = RetentionRules.GroupIntoImages(
-            scan.Tags.Select(t => (t.Tag, t.Digest, t.CreatedAt)),
+            scan.Tags.Select(t => (t.Tag, t.Digest, t.CreatedAt, t.References)),
             protectedPatterns);
 
         void Report(RetentionImage image, string tag, string action, string reason) =>
@@ -457,6 +457,7 @@ public class RetentionPolicyRepository(
                     break;
 
                 case RetentionOutcome.SharedWithProtected:
+                case RetentionOutcome.PartOfKeptImage:
                     executionResult.SkippedSharedDigestTagsCount++;
                     Report(image, verdict.Tag!, "SkippedSharedDigest", verdict.Reason);
                     break;

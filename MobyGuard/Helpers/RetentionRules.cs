@@ -89,24 +89,27 @@ public static class RetentionRules
 
     /// <summary>
     /// Groups tags into images by digest, since deleting is per image: the registry removes every tag that points
-    /// at it. Each tag carries the protected pattern it matches, if any.
+    /// at it. Each tag carries the protected pattern it matches, if any. References are the digests of the images a
+    /// multi-platform image consists of.
     /// </summary>
     internal static List<RetentionImage> GroupIntoImages(
-        IEnumerable<(string Tag, string Digest, DateTime? CreatedAt)> tags,
+        IEnumerable<(string Tag, string Digest, DateTime? CreatedAt, IReadOnlyCollection<string> References)> tags,
         List<string> protectedPatterns)
         => tags
-            .Select(t => (t.Tag, t.Digest, t.CreatedAt, MatchedProtectedPattern: FindMatchingProtectedPattern(t.Tag, protectedPatterns)))
+            .Select(t => (t.Tag, t.Digest, t.CreatedAt, t.References, MatchedProtectedPattern: FindMatchingProtectedPattern(t.Tag, protectedPatterns)))
             .GroupBy(s => s.Digest, StringComparer.OrdinalIgnoreCase)
             .Select(g => new RetentionImage(
                 g.Key,
                 g.First().CreatedAt,
-                g.OrderBy(s => s.Tag, StringComparer.Ordinal).Select(s => (s.Tag, s.MatchedProtectedPattern)).ToList()))
+                g.OrderBy(s => s.Tag, StringComparer.Ordinal).Select(s => (s.Tag, s.MatchedProtectedPattern)).ToList(),
+                g.First().References))
             .ToList();
 
     /// <summary>
     /// Judges every image of a repository, in the order the outcome is reported: protected images first, then
     /// images of unknown age, then the rest newest first. Kept tags get one verdict each; an expired image gets one
-    /// verdict, because it is deleted as a whole.
+    /// verdict, because it is deleted as a whole. An image that a kept multi-platform image consists of is kept too:
+    /// deleting it would leave that image's tag in place but break pulls of the platform.
     /// </summary>
     internal static List<RetentionVerdict> Decide(RetentionPolicy policy, List<RetentionImage> images, DateTime nowUtc)
     {
@@ -144,10 +147,31 @@ public static class RetentionRules
             .ThenByDescending(i => i.Tags[^1].Tag, StringComparer.Ordinal)
             .ToList();
 
-        for (var index = 0; index < ranked.Count; index++)
+        var judged = ranked
+            .Select((image, index) => (Image: image, Expiry: EvaluateExpiry(policy, index, image.CreatedAt, nowUtc)))
+            .ToList();
+
+        // References already include nested images, so one pass over the kept images finds everything they need.
+        var tagOfKeptImageUsing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kept in images.Except(judged.Where(j => j.Expiry.Expired).Select(j => j.Image)))
         {
-            var image = ranked[index];
-            var (expired, reason) = EvaluateExpiry(policy, index, image.CreatedAt, nowUtc);
+            foreach (var digest in kept.References)
+            {
+                tagOfKeptImageUsing.TryAdd(digest, kept.Tags[0].Tag);
+            }
+        }
+
+        foreach (var (image, (expired, reason)) in judged)
+        {
+            if (expired && tagOfKeptImageUsing.TryGetValue(image.Digest, out var usedBy))
+            {
+                foreach (var (tag, _) in image.Tags)
+                {
+                    verdicts.Add(new RetentionVerdict(image, RetentionOutcome.PartOfKeptImage, $"Part of multi-platform tag '{usedBy}', which is kept", tag));
+                }
+
+                continue;
+            }
 
             if (expired)
             {
@@ -168,7 +192,8 @@ public static class RetentionRules
 internal sealed record RetentionImage(
     string Digest,
     DateTime? CreatedAt,
-    List<(string Tag, string? MatchedProtectedPattern)> Tags)
+    List<(string Tag, string? MatchedProtectedPattern)> Tags,
+    IReadOnlyCollection<string> References)
 {
     public string? ProtectingTag => Tags.FirstOrDefault(t => t.MatchedProtectedPattern is not null).Tag;
 }
@@ -180,6 +205,9 @@ internal enum RetentionOutcome
 
     /// <summary>The tag points at the same image as a protected tag.</summary>
     SharedWithProtected,
+
+    /// <summary>The rules would delete the image, but a multi-platform image that is kept consists of it.</summary>
+    PartOfKeptImage,
 
     /// <summary>The policy keeps the image.</summary>
     Kept,

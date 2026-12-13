@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.TokenDtos;
 using MobyGuard.Helpers;
 
@@ -11,7 +13,15 @@ public partial class RegistryRepository
     /// <summary>Concurrent registry requests per repository scan: enough to hide latency without flooding the registry.</summary>
     internal const int RetentionScanParallelism = 8;
 
-    internal sealed record RetentionTag(string Tag, string Digest, DateTime? CreatedAt);
+    /// <summary>
+    /// How many image indexes nested inside one tag's index are read to find the images they consist of. Real
+    /// images rarely nest at all; the limit keeps a crafted one from causing endless requests.
+    /// </summary>
+    internal const int MaxNestedIndexes = 20;
+
+    /// <summary>A tag as retention sees it. <paramref name="References"/> holds the digests of the images a
+    /// multi-platform tag consists of, however deeply nested; it is empty for a single image.</summary>
+    internal sealed record RetentionTag(string Tag, string Digest, DateTime? CreatedAt, IReadOnlyCollection<string> References);
 
     internal sealed class RetentionRepositoryScan
     {
@@ -23,10 +33,13 @@ public partial class RegistryRepository
         public List<(string Tag, string Problem)> UnreadableTags { get; } = [];
     }
 
-    private sealed record ImageDate(DateTime? CreatedAt, string? Problem);
+    private sealed record ImageDetails(DateTime? CreatedAt, IReadOnlyCollection<string> References, string? Problem = null)
+    {
+        public static ImageDetails Unreadable(string problem) => new(null, [], problem);
+    }
 
     /// <summary>
-    /// Reads the digest and creation date of every tag in a repository for retention. Unlike GetTags/GetManifest
+    /// Reads the digest, creation date and platform images of every tag in a repository for retention. Unlike GetTags/GetManifest
     /// this mints one registry token per repository, does no per-call permission lookups (callers are admins or
     /// the scheduler), fetches each image's platform manifest and config once however many tags point at it, and
     /// runs up to <see cref="RetentionScanParallelism"/> requests at a time.
@@ -72,7 +85,7 @@ public partial class RegistryRepository
             return scan;
         }
 
-        var imageDates = new ConcurrentDictionary<string, Lazy<Task<ImageDate>>>(StringComparer.OrdinalIgnoreCase);
+        var images = new ConcurrentDictionary<string, Lazy<Task<ImageDetails>>>(StringComparer.OrdinalIgnoreCase);
         using var throttle = new SemaphoreSlim(RetentionScanParallelism);
 
         var results = await Task.WhenAll(tags.Select(async tag =>
@@ -80,7 +93,7 @@ public partial class RegistryRepository
             await throttle.WaitAsync(cancellationToken);
             try
             {
-                return await ResolveRetentionTagAsync(client, repoName, tag, imageDates, cancellationToken);
+                return await ResolveRetentionTagAsync(client, repoName, tag, images, cancellationToken);
             }
             finally
             {
@@ -107,7 +120,7 @@ public partial class RegistryRepository
         HttpClient client,
         string repoName,
         string tag,
-        ConcurrentDictionary<string, Lazy<Task<ImageDate>>> imageDates,
+        ConcurrentDictionary<string, Lazy<Task<ImageDetails>>> images,
         CancellationToken cancellationToken)
     {
         try
@@ -132,13 +145,13 @@ public partial class RegistryRepository
             var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
             // Tags of the same image share one lookup of its platform manifest and config.
-            var imageDate = await imageDates
-                .GetOrAdd(digest!, _ => new Lazy<Task<ImageDate>>(() => ResolveImageDateAsync(client, repoName, body, cancellationToken)))
+            var image = await images
+                .GetOrAdd(digest!, _ => new Lazy<Task<ImageDetails>>(() => ResolveImageDetailsAsync(client, repoName, body, cancellationToken)))
                 .Value;
 
-            return imageDate.Problem is null
-                ? (tag, new RetentionTag(tag, digest!, imageDate.CreatedAt), null)
-                : (tag, null, imageDate.Problem);
+            return image.Problem is null
+                ? (tag, new RetentionTag(tag, digest!, image.CreatedAt, image.References), null)
+                : (tag, null, image.Problem);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -148,10 +161,12 @@ public partial class RegistryRepository
     }
 
     /// <summary>
-    /// Finds an image's creation date from its config (for an index, from its linux/amd64 or first real platform).
-    /// An HTTP failure is a Problem; content that has no parsable date is a legitimate "no date".
+    /// Finds the images a multi-platform tag consists of, and the creation date from the image config (for an index,
+    /// from its linux/amd64 or first real platform). An HTTP failure is a Problem, and so is a manifest that cannot
+    /// be read: it may be an index whose images must be kept. A config without a parsable date is a legitimate
+    /// "no date".
     /// </summary>
-    private async Task<ImageDate> ResolveImageDateAsync(
+    private async Task<ImageDetails> ResolveImageDetailsAsync(
         HttpClient client,
         string repoName,
         byte[] manifestBody,
@@ -160,22 +175,28 @@ public partial class RegistryRepository
         try
         {
             string? configDigest;
+            IReadOnlyCollection<string> references = [];
             using (var manifestDoc = ParseJsonOrNull(manifestBody))
             {
                 if (manifestDoc is null)
                 {
-                    return new ImageDate(null, null);
+                    return ImageDetails.Unreadable("Could not read manifest (invalid content)");
                 }
 
                 var root = manifestDoc.RootElement;
-                if (root.ValueKind == JsonValueKind.Object
-                    && root.TryGetProperty("manifests", out var manifests)
-                    && manifests.ValueKind == JsonValueKind.Array)
+                if (TryGetIndexEntries(root, out var entries))
                 {
-                    var platform = RegistryProtocol.SelectDefaultPlatform(RegistryProtocol.ParsePlatforms(manifests));
+                    var platforms = RegistryProtocol.ParsePlatforms(entries);
+                    (references, var problem) = await CollectReferencesAsync(client, repoName, platforms, cancellationToken);
+                    if (problem is not null)
+                    {
+                        return ImageDetails.Unreadable(problem);
+                    }
+
+                    var platform = RegistryProtocol.SelectDefaultPlatform(platforms);
                     if (platform is null || string.IsNullOrWhiteSpace(platform.Digest))
                     {
-                        return new ImageDate(null, null);
+                        return new ImageDetails(null, references);
                     }
 
                     using var platformRequest = new HttpRequestMessage(
@@ -186,7 +207,7 @@ public partial class RegistryRepository
                     using var platformResponse = await client.SendAsync(platformRequest, cancellationToken);
                     if (!platformResponse.IsSuccessStatusCode)
                     {
-                        return new ImageDate(null, $"Could not read platform manifest (HTTP {(int)platformResponse.StatusCode}), so its creation date is unknown");
+                        return ImageDetails.Unreadable($"Could not read platform manifest (HTTP {(int)platformResponse.StatusCode}), so its creation date is unknown");
                     }
 
                     using var platformDoc = ParseJsonOrNull(await platformResponse.Content.ReadAsByteArrayAsync(cancellationToken));
@@ -200,25 +221,99 @@ public partial class RegistryRepository
 
             if (configDigest is null)
             {
-                return new ImageDate(null, null);
+                return new ImageDetails(null, references);
             }
 
             using var configResponse = await client.GetAsync($"/v2/{repoName}/blobs/{Uri.EscapeDataString(configDigest)}", cancellationToken);
             if (!configResponse.IsSuccessStatusCode)
             {
-                return new ImageDate(null, $"Could not read image config (HTTP {(int)configResponse.StatusCode}), so its creation date is unknown");
+                return ImageDetails.Unreadable($"Could not read image config (HTTP {(int)configResponse.StatusCode}), so its creation date is unknown");
             }
 
             using var configDoc = ParseJsonOrNull(await configResponse.Content.ReadAsByteArrayAsync(cancellationToken));
-            return new ImageDate(
+            return new ImageDetails(
                 configDoc is not null && RegistryProtocol.TryParseCreated(configDoc.RootElement, out var createdAt) ? createdAt : null,
-                null);
+                references);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", LogSanitizer.Clean(repoName));
-            return new ImageDate(null, "Could not read image config (registry unreachable), so its creation date is unknown");
+            return ImageDetails.Unreadable("Could not read image config (registry unreachable), so its creation date is unknown");
         }
+    }
+
+    /// <summary>
+    /// Lists every digest an index consists of, including those of indexes nested inside it. A nested index the
+    /// registry no longer has refers to nothing; any other failure is a Problem, because an image it needs could
+    /// otherwise look unused.
+    /// </summary>
+    private static async Task<(IReadOnlyCollection<string> References, string? Problem)> CollectReferencesAsync(
+        HttpClient client,
+        string repoName,
+        List<RegistryPlatformDto> entries,
+        CancellationToken cancellationToken)
+    {
+        var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nestedIndexes = new Queue<string>();
+        var nestedIndexesRead = 0;
+
+        void Add(List<RegistryPlatformDto> found)
+        {
+            foreach (var entry in found)
+            {
+                if (RegistryProtocol.IsValidDigest(entry.Digest)
+                    && references.Add(entry.Digest)
+                    && RegistryProtocol.IsIndexMediaType(entry.MediaType))
+                {
+                    nestedIndexes.Enqueue(entry.Digest);
+                }
+            }
+        }
+
+        Add(entries);
+
+        while (nestedIndexes.TryDequeue(out var digest))
+        {
+            if (++nestedIndexesRead > MaxNestedIndexes)
+            {
+                return ([], $"Image contains more than {MaxNestedIndexes} nested image indexes");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(digest)}");
+            AddManifestAcceptHeaders(request);
+
+            using var response = await client.SendAsync(request, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return ([], $"Could not read a nested image index (HTTP {(int)response.StatusCode})");
+            }
+
+            using var document = ParseJsonOrNull(await response.Content.ReadAsByteArrayAsync(cancellationToken));
+            if (document is null)
+            {
+                return ([], "Could not read a nested image index (invalid content)");
+            }
+
+            if (TryGetIndexEntries(document.RootElement, out var nestedEntries))
+            {
+                Add(RegistryProtocol.ParsePlatforms(nestedEntries));
+            }
+        }
+
+        return (references, null);
+    }
+
+    private static bool TryGetIndexEntries(JsonElement manifestRoot, out JsonElement entries)
+    {
+        entries = default;
+        return manifestRoot.ValueKind == JsonValueKind.Object
+               && manifestRoot.TryGetProperty("manifests", out entries)
+               && entries.ValueKind == JsonValueKind.Array;
     }
 
     private static string? ConfigDigestOf(JsonElement manifestRoot)
