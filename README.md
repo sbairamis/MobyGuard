@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/logo.png" width="112" alt="MobyGuard logo" />
+  <img src="web/public/logo.svg" width="112" alt="MobyGuard logo" />
 </p>
 
 <h1 align="center">MobyGuard</h1>
