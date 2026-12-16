@@ -381,7 +381,7 @@ export default function RegistryPage({ user, notify }) {
                   </button>
                 </div>
 
-                <dl className="facts">
+                <dl className="facts framed">
                   <div>
                     <dt>Created</dt>
                     <dd>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Not recorded'}</dd>
