@@ -141,6 +141,65 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
     }
 
     [Fact]
+    public async Task GetManifestTags_NamesEveryTagThatGoesWithTheImage_ForCallersWhoMayDelete()
+    {
+        var otherDigest = "sha256:" + new string('a', 64);
+        _factory.RegistryHandler.SetDemoTagManifest("pr-482", FakeDockerRegistryHandler.DemoDigest, "2026-12-09T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("latest", FakeDockerRegistryHandler.DemoDigest, "2026-12-09T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("1.25.4", otherDigest, "2024-05-03T10:00:00Z");
+
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        await GrantUserPullOnlyOnTeamAAsync(adminClient);
+
+        var shared = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(shared);
+        Assert.Equal(FakeDockerRegistryHandler.DemoDigest, shared.Digest);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], shared.Tags);
+        Assert.True(shared.AllTagsChecked);
+
+        var byDigest = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            $"/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference={FakeDockerRegistryHandler.DemoDigest}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(byDigest);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], byDigest.Tags);
+
+        var userClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.User);
+        var forbidden = await userClient.GetAsync(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        var unknown = await adminClient.GetAsync(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=no-such-tag",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // A tag that cannot be read may point to the image too, so the answer says the list may be incomplete.
+        _factory.RegistryHandler.FailRequests(p => p.EndsWith("/manifests/1.25.4", StringComparison.Ordinal), HttpMethod.Head);
+        var partial = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(partial);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], partial.Tags);
+        Assert.False(partial.AllTagsChecked);
+        _factory.RegistryHandler.ClearFaults();
+
+        // What the dialog names is what the delete removes.
+        var delete = await adminClient.DeleteAsync(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        var tagsAfter = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(
+            "/api/v1/Registry/tags?repositoryName=team-a/demo-app&refresh=true",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(tagsAfter);
+        Assert.Equal(["1.25.4"], tagsAfter.Tags);
+    }
+
+    [Fact]
     public async Task CatalogAndTagsCaching_SearchAndForceRefresh_WorksEndToEnd()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);

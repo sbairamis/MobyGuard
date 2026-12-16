@@ -55,6 +55,18 @@ public class RegistryManifestDto
     public List<RegistryPlatformDto> Platforms { get; set; } = [];
 }
 
+/// <summary>The tags that point to one image. Deleting the image removes every one of them.</summary>
+public class RegistryManifestTagsDto
+{
+    public string Repository { get; set; } = string.Empty;
+    public string Reference { get; set; } = string.Empty;
+    public string Digest { get; set; } = string.Empty;
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>False when some tags could not be read, so <see cref="Tags"/> may be missing some.</summary>
+    public bool AllTagsChecked { get; set; } = true;
+}
+
 public class RegistryLayerDto
 {
     public string Digest { get; set; } = string.Empty;
