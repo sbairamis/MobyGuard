@@ -234,7 +234,7 @@ button.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--
 button.ghost { background: transparent; border-color: transparent; }
 button.ghost:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
 button.sm { height: 28px; padding: 0 9px; font-size: 13px; gap: 5px; border-radius: var(--r-xs); }
-button.icon-btn { width: var(--h); padding: 0; }
+button.icon-btn { width: var(--h); padding: 0; flex: none; }
 button.icon-btn.sm { width: 28px; }
 
 input, select, textarea {
