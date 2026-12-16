@@ -512,11 +512,17 @@ export default function RetentionPoliciesPage({ notify }) {
               <dt>Protected tags</dt>
               <dd>{executionReport.protectedTagsCount}</dd>
             </div>
-            <div className="err">
+            <div className={executionReport.deletedDigestsCount > 0 ? 'err' : undefined}>
               <dt>{executionReport.dryRun ? 'Would delete' : 'Deleted'}</dt>
               <dd>
-                {executionReport.deletedDigestsCount} {executionReport.deletedDigestsCount === 1 ? 'image' : 'images'}
-                <span className="muted small"> ({executionReport.deletedTagsCount} {executionReport.deletedTagsCount === 1 ? 'tag' : 'tags'})</span>
+                {executionReport.deletedDigestsCount > 0 ? (
+                  <>
+                    {executionReport.deletedDigestsCount} {executionReport.deletedDigestsCount === 1 ? 'image' : 'images'}
+                    <span className="muted small"> ({executionReport.deletedTagsCount} {executionReport.deletedTagsCount === 1 ? 'tag' : 'tags'})</span>
+                  </>
+                ) : (
+                  'Nothing'
+                )}
               </dd>
             </div>
             {executionReport.skippedSharedDigestTagsCount > 0 && (
