@@ -31,7 +31,7 @@ const ERROR_MESSAGES = {
   _invalidSetupToken: 'Invalid one-time setup token. Check the MobyGuard container logs for the token.',
   _registryRepositoryAccessDenied: 'You do not have permission for this repository operation.',
   _registryManifestNotFound: 'Manifest or tag not found in the Docker Registry.',
-  _registryUpstreamError: 'Could not reach the upstream Docker Registry container. Check RegistryUrl in appsettings.json.',
+  _registryUpstreamError: 'MobyGuard could not reach the registry, or the registry refused its token. Check REGISTRY_URL in .env (RegistryTokenOptions:RegistryUrl without Docker Compose) and the REGISTRY_AUTH_TOKEN settings of the registry.',
   _retentionPolicyNotFound: 'Retention policy not found.',
   _retentionPolicyAlreadyExists: 'A retention policy with that name already exists.',
   _retentionRunInProgress: 'Another retention run is deleting images right now. Try again when it has finished.',
