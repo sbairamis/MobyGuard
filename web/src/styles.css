@@ -238,6 +238,7 @@ button.ghost:hover:not(:disabled) { background: var(--hover); border-color: tran
 button.sm { height: 28px; padding: 0 9px; font-size: 13px; gap: 5px; border-radius: var(--r-xs); }
 button.icon-btn { width: var(--h); padding: 0; }
 button.icon-btn.sm { width: 28px; }
+.icon-btn-space { width: 28px; flex: none; }
 
 input, select, textarea {
   font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border);
@@ -281,6 +282,7 @@ td.num, th.num { text-align: right; white-space: nowrap; width: 1%; }
 td.nowrap { white-space: nowrap; }
 .actions { display: inline-flex; gap: 4px; justify-content: flex-end; align-items: center; }
 .cell-title { font-weight: 650; }
+.cell-title .you { font-weight: 400; color: var(--muted); }
 td code { overflow-wrap: anywhere; }
 .cell-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
 
