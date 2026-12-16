@@ -538,6 +538,11 @@ input[type='checkbox'], .field input[type='checkbox'] { width: 16px; height: 16p
 .repo-name { font-family: var(--mono); font-size: 13.5px; overflow-wrap: anywhere; }
 .tag-name { font-weight: 600; }
 code.code-sm { font-size: 12px; }
+th.audit-what { width: 17rem; }
+.audit-details { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.audit-details div { display: flex; gap: 5px; min-width: 0; }
+.audit-details dt { color: var(--muted); white-space: nowrap; }
+.audit-details dd { margin: 0; overflow-wrap: anywhere; }
 .pattern-code { font-size: 13px; }
 .pattern-list { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .config-grid {
