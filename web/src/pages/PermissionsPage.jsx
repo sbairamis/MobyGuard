@@ -205,7 +205,7 @@ export default function PermissionsPage({ user, notify }) {
       )}
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable">
           <table>
             <thead>
               <tr>
@@ -250,13 +250,13 @@ export default function PermissionsPage({ user, notify }) {
                           )}
                         </td>
                       )}
-                      <td>
+                      <td data-label="Repositories">
                         <PatternList patterns={repoPatterns} />
                       </td>
-                      <td>
+                      <td data-label="Access">
                         <Access pull={rule.canPull} push={rule.canPush} delete={rule.canDelete} />
                       </td>
-                      <td className="muted nowrap">{formatDate(rule.updatedAt)}</td>
+                      <td className="muted nowrap" data-label="Updated">{formatDate(rule.updatedAt)}</td>
                       {isAdmin && (
                         <td className="num">
                           <div className="actions">

@@ -185,7 +185,7 @@ export default function UsersPage({ user: currentUser, notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable">
           <table>
             <thead>
               <tr>
@@ -216,17 +216,17 @@ export default function UsersPage({ user: currentUser, notify }) {
                       <div className="cell-title">{u.username}</div>
                       {u.description && <div className="muted user-description">{u.description}</div>}
                     </td>
-                    <td>
+                    <td data-label="Role">
                       <span className={`badge ${roleBadge(u)}`}>
                         {u.id === 1 && u.userType === 'Admin' ? 'Admin (first)' : u.userType}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={`status ${u.isActive ? 'ok' : 'off'}`}>
                         {u.isActive ? 'Active' : 'Disabled'}
                       </span>
                     </td>
-                    <td className="muted nowrap">{formatDate(u.lastLogin)}</td>
+                    <td className="muted nowrap" data-label="Last active">{formatDate(u.lastLogin)}</td>
                     {isAdmin && (
                       <td className="num">
                         <div className="actions">

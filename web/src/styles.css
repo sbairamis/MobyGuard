@@ -34,6 +34,7 @@
   --r-md: 8px;
   --r-lg: 10px;
   --shadow-lg: 0 18px 40px -12px rgba(5, 8, 12, .6), 0 2px 6px rgba(5, 8, 12, .35);
+  --scroll-shadow: rgba(5, 8, 12, .55);
   --h: 34px;
   color-scheme: dark;
 }
@@ -63,6 +64,7 @@
   --info: #2a5fc4;
   --purple: #6d43c4;
   --shadow-lg: 0 18px 40px -12px rgba(23, 32, 42, .22), 0 2px 6px rgba(23, 32, 42, .08);
+  --scroll-shadow: rgba(23, 32, 42, .16);
   color-scheme: light;
 }
 
@@ -256,8 +258,16 @@ input:disabled, select:disabled { opacity: .6; }
 .field-optional { font-weight: 400; color: var(--dim); }
 .user-description { font-size: 13px; margin-top: 2px; max-width: 46ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Tables */
-.table-wrap { overflow-x: auto; }
+/* Tables. One wider than its frame scrolls sideways, and a shadow at the edge shows that more is there: the
+   covers move with the content, the shadows stay with the frame. */
+.table-wrap {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--panel) 30%, transparent) left / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--panel) 30%, transparent) right / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right / 14px 100% no-repeat scroll;
+}
 table { width: 100%; border-collapse: collapse; }
 th {
   text-align: left; font-weight: 600; color: var(--muted); font-size: 13px;
@@ -271,7 +281,47 @@ td.num, th.num { text-align: right; white-space: nowrap; width: 1%; }
 td.nowrap { white-space: nowrap; }
 .actions { display: inline-flex; gap: 4px; justify-content: flex-end; align-items: center; }
 .cell-title { font-weight: 650; }
+td code { overflow-wrap: anywhere; }
 .cell-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+/* In a narrow frame, each row of a list becomes a block: its title, then one labelled line per column, then its
+   buttons. A list with many columns (wide) switches at a larger width; both queries hold the same rules. */
+.table-wrap.stackable { container: table / inline-size; }
+.table-wrap.stackable.wide { container-name: table-wide; }
+@container table (max-width: 700px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: 0; }
+  td, td.num, td.nowrap { border: 0; padding: 3px 0; width: auto; text-align: left; white-space: normal; }
+  td[data-label] {
+    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 12px;
+    align-items: baseline; justify-items: start;
+  }
+  td[data-label]::before { content: attr(data-label); grid-area: 1 / 1; color: var(--muted); font-size: 13px; }
+  td[data-label] > * { grid-column: 2; max-width: 100%; }
+  td.num { padding-top: 8px; }
+  td.blank { display: none; }
+  td.empty { display: flex; }
+  tbody tr:hover td { background: none; }
+}
+@container table-wide (max-width: 860px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: 0; }
+  td, td.num, td.nowrap { border: 0; padding: 3px 0; width: auto; text-align: left; white-space: normal; }
+  td[data-label] {
+    display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 12px;
+    align-items: baseline; justify-items: start;
+  }
+  td[data-label]::before { content: attr(data-label); grid-area: 1 / 1; color: var(--muted); font-size: 13px; }
+  td[data-label] > * { grid-column: 2; max-width: 100%; }
+  td.num { padding-top: 8px; }
+  td.blank { display: none; }
+  td.empty { display: flex; }
+  tbody tr:hover td { background: none; }
+}
 
 /* Badges: small square-cornered labels, like cargo tags. */
 .badge {
@@ -527,7 +577,6 @@ code.code-sm { font-size: 12px; }
   .explorer .pane:nth-child(1), .explorer .pane:nth-child(2) { max-height: 300px; }
   .pane-body.inspect { padding: 16px; }
   .filter-field, .filter-value { width: 100%; }
-  .card.tight .table-wrap table { min-width: 720px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
