@@ -184,7 +184,7 @@ export default function WebhooksPage({ notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable">
           <table>
             <thead>
               <tr>
@@ -221,14 +221,14 @@ export default function WebhooksPage({ notify }) {
                         <div className="cell-title">{sub.name}</div>
                         <div className="cell-sub">{providerName(sub.provider)}</div>
                       </td>
-                      <td><PatternList patterns={parseRepositoryPatterns(sub.repositoryPattern)} /></td>
-                      <td>{about.length ? about.join(', ').replace(/^./, (c) => c.toUpperCase()) : <span className="muted">Nothing</span>}</td>
-                      <td>
+                      <td data-label="Repositories"><PatternList patterns={parseRepositoryPatterns(sub.repositoryPattern)} /></td>
+                      <td data-label="Posts about">{about.length ? about.join(', ').replace(/^./, (c) => c.toUpperCase()) : <span className="muted">Nothing</span>}</td>
+                      <td data-label="Status">
                         <span className={`status ${sub.isEnabled ? 'ok' : 'off'}`}>
                           {sub.isEnabled ? 'Enabled' : 'Disabled'}
                         </span>
                       </td>
-                      <td className="nowrap">
+                      <td className="nowrap" data-label="Last post">
                         {sub.lastTriggeredAt ? (
                           <>
                             <div>{formatDate(sub.lastTriggeredAt)}</div>

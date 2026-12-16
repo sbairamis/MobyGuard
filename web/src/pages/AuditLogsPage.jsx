@@ -95,7 +95,7 @@ export default function AuditLogsPage({ notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable wide">
           <table>
             <thead>
               <tr>
@@ -122,19 +122,19 @@ export default function AuditLogsPage({ notify }) {
               ) : (
                 logs.map((log) => (
                   <tr key={log.id}>
-                    <td className="muted nowrap">{formatDate(log.createdAt, { seconds: true })}</td>
-                    <td className="nowrap">
+                    <td className="muted nowrap" data-label="When">{formatDate(log.createdAt, { seconds: true })}</td>
+                    <td className="nowrap" data-label="Event">
                       <span className={`badge ${eventTone(log.description)}`} title={log.description}>
                         {eventName(log.description)}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Who">
                       <div className="cell-title" title={log.actorUserId != null ? `User ID ${log.actorUserId}` : undefined}>
                         {log.username}
                       </div>
                       {log.clientIp && <div className="cell-sub mono">{log.clientIp}</div>}
                     </td>
-                    <td>
+                    <td data-label="What" className={log.repository || log.target || log.actions ? undefined : 'blank'}>
                       {log.repository && <div><code className="code-sm">{log.repository}</code></div>}
                       {log.target && (
                         <div className={log.repository ? 'cell-sub' : ''} title={log.targetUserId != null ? `User ID ${log.targetUserId}` : undefined}>
@@ -144,7 +144,7 @@ export default function AuditLogsPage({ notify }) {
                       {log.actions && <div className="cell-sub">{log.actions.split(',').map((a) => a.trim()).join(', ')}</div>}
                       {!log.repository && !log.target && !log.actions && <span className="dim">—</span>}
                     </td>
-                    <td className="muted small">{log.details || '—'}</td>
+                    <td className={`muted small${log.details ? '' : ' blank'}`} data-label="Details">{log.details || '—'}</td>
                   </tr>
                 ))
               )}
