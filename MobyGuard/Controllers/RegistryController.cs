@@ -71,6 +71,26 @@ public class RegistryController(
         return HandleResult(result);
     }
 
+    [HttpGet("manifest/tags")]
+    [ProducesResponseType(typeof(RegistryManifestTagsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult<RegistryManifestTagsDto>> GetManifestTags(
+        [FromQuery] string repositoryName,
+        [FromQuery] string reference)
+    {
+        if (!TryGetCallerId(out var callerId))
+        {
+            return Unauthorized();
+        }
+
+        var result = await repository.GetManifestTags(repositoryName, reference, callerId);
+
+        return HandleResult(result);
+    }
+
     [HttpDelete("manifest")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]

@@ -34,6 +34,9 @@ public partial class RegistryRepository(
     private static readonly TimeSpan TagsCacheDuration = TimeSpan.FromSeconds(15);
     private static readonly SemaphoreSlim CatalogLock = new(1, 1);
 
+    /// <summary>Concurrent registry requests when finding the tags of an image, as for a retention scan.</summary>
+    private const int TagLookupParallelism = RetentionScanParallelism;
+
     private static string GetTagsCacheKey(string repoName) => $"registry:tags:{repoName.ToLowerInvariant()}";
 
     public void InvalidateRepositoryCache(string? repositoryName = null)
@@ -457,6 +460,136 @@ public partial class RegistryRepository(
                 LogSanitizer.Clean(repository),
                 LogSanitizer.Clean(reference));
             return Result<RegistryManifestDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+    }
+
+    /// <summary>
+    /// Finds every tag that points to the same image as <paramref name="reference"/>. Deleting an image removes all
+    /// of them, on registry:2 and registry:3 alike, so the dashboard names them before a delete is confirmed. It
+    /// sends one request per tag, so it is only for callers who may delete: they are the ones who need to know.
+    /// </summary>
+    public async Task<Result<RegistryManifestTagsDto>> GetManifestTags(string repository, string reference, int callerId)
+    {
+        try
+        {
+            var repoName = repository.Trim().Trim('/');
+            var refTrimmed = reference.Trim();
+
+            if (!RepositoryPatterns.IsValidRepositoryName(repoName))
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidRepositoryName);
+            }
+
+            if (!RegistryProtocol.IsValidReference(refTrimmed))
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
+            }
+
+            var (user, permissions, isAdmin) = await LoadCallerPermissions(callerId);
+            if (user is null)
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.UserNotFound);
+            }
+
+            var (_, _, canDelete) = EvaluateUserRepoPermissions(repoName, isAdmin, permissions);
+            if (!canDelete)
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.Forbidden, ResponseMessages.RegistryRepositoryAccessDenied);
+            }
+
+            using var client = CreateRegistryClient([
+                new RegistryAccessEntryDto
+                {
+                    Type = "repository",
+                    Name = repoName,
+                    Actions = ["pull"]
+                }
+            ]);
+
+            var (found, digest) = await HeadManifestDigestAsync(client, repoName, refTrimmed);
+            if (!found)
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.NotFound, ResponseMessages.RegistryManifestNotFound);
+            }
+
+            if (digest is null)
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+            }
+
+            // Read fresh, not from the cache: a tag pushed a moment ago would go with the image too.
+            var (tags, truncated) = await RegistryProtocol.FetchAllTagsAsync(client, repoName);
+            if (tags is null)
+            {
+                return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+            }
+
+            using var throttle = new SemaphoreSlim(TagLookupParallelism);
+            var lookups = await Task.WhenAll(tags.Select(async tag =>
+            {
+                await throttle.WaitAsync();
+                try
+                {
+                    return (Tag: tag, Lookup: await HeadManifestDigestAsync(client, repoName, tag));
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            }));
+
+            return Result<RegistryManifestTagsDto>.Success(new RegistryManifestTagsDto
+            {
+                Repository = repoName,
+                Reference = refTrimmed,
+                Digest = digest,
+                Tags = lookups
+                    .Where(l => string.Equals(l.Lookup.Digest, digest, StringComparison.OrdinalIgnoreCase))
+                    .Select(l => l.Tag)
+                    .Order(StringComparer.Ordinal)
+                    .ToList(),
+                // A tag that is gone (not found) was checked: it cannot go with the image.
+                AllTagsChecked = !truncated && lookups.All(l => !l.Lookup.Found || l.Lookup.Digest is not null)
+            });
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Unable to reach upstream Docker Registry while finding the tags of {Repository}:{Reference}",
+                LogSanitizer.Clean(repository),
+                LogSanitizer.Clean(reference));
+            return Result<RegistryManifestTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
+        }
+    }
+
+    /// <summary>
+    /// The digest a tag or digest resolves to, from a HEAD request. Found is false when the registry does not know
+    /// the reference; Digest is null when it could not be read.
+    /// </summary>
+    private async Task<(bool Found, string? Digest)> HeadManifestDigestAsync(HttpClient client, string repoName, string reference)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, $"/v2/{repoName}/manifests/{Uri.EscapeDataString(reference)}");
+            AddManifestAcceptHeaders(request);
+
+            using var response = await client.SendAsync(request);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return (false, null);
+            }
+
+            var digest = response.IsSuccessStatusCode && response.Headers.TryGetValues("Docker-Content-Digest", out var values)
+                ? values.FirstOrDefault()
+                : null;
+
+            return (true, RegistryProtocol.IsValidDigest(digest) ? digest : null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Unable to read {Repository}:{Reference}", LogSanitizer.Clean(repoName), LogSanitizer.Clean(reference));
+            return (true, null);
         }
     }
 
