@@ -129,6 +129,24 @@ export const PULL_COUNT_HINT =
   'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
   'A pull that finds the image already up to date, and update checks, are not counted.'
 
+// Always numbers: "last week" or "yesterday" would be calendar words, wrong for a build 13 days or 40 hours ago.
+const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' })
+const AGE_UNITS = [
+  ['year', 365 * 86400],
+  ['month', 30 * 86400],
+  ['week', 7 * 86400],
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60]
+]
+
+// How long ago, like "3 days ago", in the browser's language. Under a minute reads as one minute.
+export function formatAge(iso, now = Date.now()) {
+  const seconds = (new Date(iso).getTime() - now) / 1000
+  const [unit, size] = AGE_UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? AGE_UNITS.at(-1)
+  return relativeTime.format(Math.trunc(seconds / size) || (seconds > 0 ? 1 : -1), unit)
+}
+
 // Dates read like "12 Dec 2026, 06:38" in the browser's language; the audit log adds seconds.
 export function formatDate(iso, { seconds = false } = {}) {
   if (!iso) return '—'

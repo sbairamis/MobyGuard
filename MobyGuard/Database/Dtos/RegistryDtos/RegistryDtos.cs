@@ -15,7 +15,16 @@ public class RegistryRepositoryDto
 public class RegistryRepositoryTagsDto
 {
     public string Repository { get; set; } = string.Empty;
+
+    /// <summary>Newest build first when <see cref="SortedByDate"/>, otherwise by name.</summary>
     public List<string> Tags { get; set; } = [];
+
+    /// <summary>False for a repository with too many tags to read every build date: <see cref="Tags"/> is by name.</summary>
+    public bool SortedByDate { get; set; }
+
+    /// <summary>The build date of each tag in <see cref="Tags"/> that has a real one, in the same order.</summary>
+    public List<RegistryTagDateDto> TagDates { get; set; } = [];
+
     public bool CanPush { get; set; }
     public bool CanDelete { get; set; }
 
@@ -25,6 +34,14 @@ public class RegistryRepositoryTagsDto
 
     /// <summary>Pulls by tag, for the tags in <see cref="Tags"/> that have been pulled.</summary>
     public List<RegistryTagPullsDto> TagPulls { get; set; } = [];
+}
+
+public class RegistryTagDateDto
+{
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>When the image the tag points to was built, from its config.</summary>
+    public DateTime CreatedAt { get; set; }
 }
 
 public class RegistryTagPullsDto

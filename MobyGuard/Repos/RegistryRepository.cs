@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -36,12 +37,62 @@ public partial class RegistryRepository(
 
     private static string GetTagsCacheKey(string repoName) => $"registry:tags:{repoName.ToLowerInvariant()}";
 
+    /// <summary>
+    /// How long MobyGuard trusts what it read of which image each tag points to. A push event forgets the tag it
+    /// names, and Refresh or a delete forgets them all, so this only bounds how long a tag moved without an event
+    /// (registry events not set up) keeps the build date of the image it pointed to before.
+    /// </summary>
+    private static readonly TimeSpan TagDigestsCacheDuration = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long build dates are kept. An image never changes, so they outlast the tag digests and a Refresh: reading a
+    /// tag again then takes one request rather than up to three.
+    /// </summary>
+    private static readonly TimeSpan ImageDatesCacheDuration = TimeSpan.FromHours(1);
+
+    /// <summary>Repositories with more tags than this are listed by name: reading every build date would take too long.</summary>
+    internal const int MaxTagsToDate = 1000;
+
+    private static string GetTagDigestsCacheKey(string repoName) => $"registry:tag-digests:{repoName.ToLowerInvariant()}";
+
+    private static string GetImageDatesCacheKey(string repoName) => $"registry:image-dates:{repoName.ToLowerInvariant()}";
+
+    /// <summary>Makes creating the two caches of build dates atomic: GetOrCreate alone lets two requests each create one.</summary>
+    private static readonly Lock TagDatesCacheLock = new();
+
+    /// <summary>Which image each tag of a repository points to, as last read.</summary>
+    private sealed class TagDigests
+    {
+        public ConcurrentDictionary<string, string> ByTag { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>One request at a time reads the tags not known yet, so that loads at the same time read each tag once.</summary>
+        public SemaphoreSlim Reading { get; } = new(1, 1);
+    }
+
+    /// <summary>Forgets the catalog and the repository's tag list, and which image each of its tags points to.</summary>
     public void InvalidateRepositoryCache(string? repositoryName = null)
     {
         cache.Remove(CatalogCacheKey);
         if (!string.IsNullOrWhiteSpace(repositoryName))
         {
-            cache.Remove(GetTagsCacheKey(repositoryName.Trim().Trim('/')));
+            var repoName = repositoryName.Trim().Trim('/');
+            cache.Remove(GetTagsCacheKey(repoName));
+            cache.Remove(GetTagDigestsCacheKey(repoName));
+        }
+    }
+
+    /// <summary>
+    /// Forgets the catalog and the repository's tag list after a push, and which image the pushed tag points to. A
+    /// push without a tag (one platform of a multi-platform image) moves no tag.
+    /// </summary>
+    public void InvalidateAfterPush(string repositoryName, string tag)
+    {
+        var repoName = repositoryName.Trim().Trim('/');
+        cache.Remove(CatalogCacheKey);
+        cache.Remove(GetTagsCacheKey(repoName));
+        if (tag.Length > 0 && cache.Get<TagDigests>(GetTagDigestsCacheKey(repoName)) is { } digests)
+        {
+            digests.ByTag.TryRemove(tag, out _);
         }
     }
 
@@ -257,6 +308,7 @@ public partial class RegistryRepository(
             if (forceRefresh)
             {
                 cache.Remove(tagsCacheKey);
+                cache.Remove(GetTagDigestsCacheKey(repoName));
             }
 
             if (!cache.TryGetValue(tagsCacheKey, out List<string>? tags) || tags is null)
@@ -279,6 +331,9 @@ public partial class RegistryRepository(
                 cache.Set(tagsCacheKey, tags, TagsCacheDuration);
             }
 
+            var dates = await GetTagDatesAsync(repoName, tags);
+            var orderedTags = dates is null ? tags : OrderNewestFirst(tags, dates);
+
             var pulls = await context.ImagePullCounts
                 .AsNoTracking()
                 .Where(p => p.Repository == repoName)
@@ -288,7 +343,14 @@ public partial class RegistryRepository(
             return Result<RegistryRepositoryTagsDto>.Success(new RegistryRepositoryTagsDto
             {
                 Repository = repoName,
-                Tags = tags,
+                Tags = orderedTags,
+                SortedByDate = dates is not null,
+                TagDates = dates is null
+                    ? []
+                    : orderedTags
+                        .Where(dates.ContainsKey)
+                        .Select(t => new RegistryTagDateDto { Tag = t, CreatedAt = dates[t] })
+                        .ToList(),
                 CanPush = canPush,
                 CanDelete = canDelete,
                 PullCount = pulls.Sum(p => p.PullCount),
@@ -305,6 +367,122 @@ public partial class RegistryRepository(
             return Result<RegistryRepositoryTagsDto>.Failure(RepositoryStatus.BadGateway, ResponseMessages.RegistryUpstreamError);
         }
     }
+
+    /// <summary>
+    /// The build date of each tag that has a real one, for listing the newest first. Dates are read the way retention
+    /// reads them, so the list and retention agree on which image is newest and on which have no real date. What was
+    /// read before comes from the cache; a tag that cannot be read is left out and tried again next time. Null when
+    /// the repository has more than <see cref="MaxTagsToDate"/> tags.
+    /// </summary>
+    private async Task<Dictionary<string, DateTime>?> GetTagDatesAsync(string repoName, List<string> tags)
+    {
+        if (tags.Count > MaxTagsToDate)
+        {
+            return null;
+        }
+
+        TagDigests digests;
+        ConcurrentDictionary<string, DateTime?> createdByDigest;
+        lock (TagDatesCacheLock)
+        {
+            digests = cache.GetOrCreate(GetTagDigestsCacheKey(repoName), entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TagDigestsCacheDuration;
+                return new TagDigests();
+            })!;
+            createdByDigest = cache.GetOrCreate(GetImageDatesCacheKey(repoName), entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = ImageDatesCacheDuration;
+                return new ConcurrentDictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+            })!;
+        }
+
+        bool IsKnown(string tag) => digests.ByTag.TryGetValue(tag, out var digest) && createdByDigest.ContainsKey(digest);
+
+        if (!tags.All(IsKnown))
+        {
+            await digests.Reading.WaitAsync();
+            try
+            {
+                var missing = tags.Where(t => !IsKnown(t)).ToList();
+                if (missing.Count > 0)
+                {
+                    await ReadTagDatesAsync(repoName, missing, digests.ByTag, createdByDigest);
+                }
+            }
+            finally
+            {
+                digests.Reading.Release();
+            }
+        }
+
+        var dates = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        foreach (var tag in tags)
+        {
+            if (digests.ByTag.TryGetValue(tag, out var digest)
+                && createdByDigest.TryGetValue(digest, out var createdAt)
+                && createdAt is { } date)
+            {
+                dates[tag] = date;
+            }
+        }
+
+        return dates;
+    }
+
+    /// <summary>
+    /// Reads which image each tag points to and, for images not read before, the build date. A date before
+    /// <see cref="RetentionRules.PlaceholderCreationDateCutoff"/> is kept as no date.
+    /// </summary>
+    private async Task ReadTagDatesAsync(
+        string repoName,
+        List<string> tags,
+        ConcurrentDictionary<string, string> digestByTag,
+        ConcurrentDictionary<string, DateTime?> createdByDigest)
+    {
+        using var client = CreateRegistryClient([
+            new RegistryAccessEntryDto
+            {
+                Type = "repository",
+                Name = repoName,
+                Actions = ["pull"]
+            }
+        ]);
+
+        // Images whose date is known are handed over as read, so that only the tag's own manifest is requested.
+        var images = new ConcurrentDictionary<string, Lazy<Task<ImageDetails>>>(
+            createdByDigest.Select(image => KeyValuePair.Create(
+                image.Key,
+                new Lazy<Task<ImageDetails>>(Task.FromResult(new ImageDetails(image.Value, []))))),
+            StringComparer.OrdinalIgnoreCase);
+
+        using var throttle = new SemaphoreSlim(RetentionScanParallelism);
+        await Task.WhenAll(tags.Select(async tag =>
+        {
+            await throttle.WaitAsync();
+            try
+            {
+                var (_, resolved, _) = await ResolveRetentionTagAsync(client, repoName, tag, images, CancellationToken.None);
+                if (resolved is not null)
+                {
+                    createdByDigest[resolved.Digest] = RetentionRules.HasRealCreationDate(resolved.CreatedAt) ? resolved.CreatedAt : null;
+                    digestByTag[tag] = resolved.Digest;
+                }
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }));
+    }
+
+    /// <summary>Newest build first; tags without a real build date, or that could not be read, follow by name.</summary>
+    private static List<string> OrderNewestFirst(List<string> tags, Dictionary<string, DateTime> dates)
+        => tags
+            .OrderByDescending(t => dates.TryGetValue(t, out var date) ? date : DateTime.MinValue)
+            .ThenBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t, StringComparer.Ordinal)
+            .ToList();
 
     public async Task<Result<RegistryManifestDto>> GetManifest(
         string repository,

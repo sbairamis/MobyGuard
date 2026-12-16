@@ -119,7 +119,11 @@ public partial class RegistryEventRepository(
                 deletedWithDigest = cache.Get<string>(GetDeleteRequestCacheKey(requestId));
             }
 
-            if (action is "push" or "delete")
+            if (action == "push")
+            {
+                registry.InvalidateAfterPush(repoName, tag);
+            }
+            else if (action == "delete")
             {
                 registry.InvalidateRepositoryCache(repoName);
             }
