@@ -12,6 +12,9 @@ import ProfilePage from './pages/ProfilePage'
 
 export default function App() {
   const [ready, setReady] = useState(false)
+  // Set when MobyGuard did not answer at startup; each new attempt runs the startup checks again.
+  const [startupFailed, setStartupFailed] = useState(false)
+  const [startupAttempt, setStartupAttempt] = useState(0)
   const [setupRequired, setSetupRequired] = useState(false)
   const [version, setVersion] = useState('')
   const [user, setUser] = useState(() => loadSession())
@@ -96,15 +99,28 @@ export default function App() {
           saveSession(current)
           setUser(current)
         }
-      } catch {
-        saveSession(null)
-        setUser(null)
+      } catch (err) {
+        // Only an answer that the session or the account is gone signs the user out. A request that failed
+        // (MobyGuard restarting, a dropped connection, a reload that cut it short) says nothing about the session,
+        // so it is kept and the user can try again.
+        if (err.status === 401 || err.status === 404) {
+          saveSession(null)
+          setUser(null)
+        } else {
+          setStartupFailed(true)
+        }
       } finally {
         setReady(true)
       }
     }
     init()
-  }, [])
+  }, [startupAttempt])
+
+  function retryStartup() {
+    setStartupFailed(false)
+    setReady(false)
+    setStartupAttempt((n) => n + 1)
+  }
 
   function handleAuthenticated(loginResponse) {
     saveSession(loginResponse)
@@ -126,6 +142,27 @@ export default function App() {
     return (
       <div className="app-loading">
         <span className="spin" />
+      </div>
+    )
+  }
+
+  if (startupFailed) {
+    return (
+      <div className="auth-wrap">
+        <div className="auth-card" role="alert">
+          <div className="brand compact auth-brand">
+            <div className="brand-logo lg">
+              <img src="/logo.svg" alt="" />
+            </div>
+            <div className="brand-text">
+              <b>MobyGuard did not answer</b>
+            </div>
+          </div>
+          <p className="sub">It may be starting or restarting. Try again in a moment.</p>
+          <button type="button" className="primary auth-submit" onClick={retryStartup}>
+            Try again
+          </button>
+        </div>
       </div>
     )
   }
