@@ -86,8 +86,8 @@ export default function RepositoryPatternField({ value, onChange, repositories =
                 title={!valid ? 'Not a repository name or pattern' : by ? `Already included by ${by}` : describePattern(pattern)}
               >
                 {pattern}
-                <button type="button" aria-label={`Remove ${pattern}`} onClick={() => toggle(pattern)}>
-                  ×
+                <button type="button" aria-label={`Remove ${pattern}`} title={`Remove ${pattern}`} onClick={() => toggle(pattern)}>
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             )
