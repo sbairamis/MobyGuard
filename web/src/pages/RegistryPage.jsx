@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
+import { api, formatAge, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Access from '../components/Access'
 import DeleteImageDialog from '../components/DeleteImageDialog'
 import Digest from '../components/Digest'
@@ -41,6 +41,9 @@ export default function RegistryPage({ user, notify }) {
   const loadingTags = tagsQuery.loading
   const tags = tagsData?.tags || []
   const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
+  // Tags come newest build first. A repository with too many tags to read every build date is listed by name.
+  const sortedByDate = tagsData?.sortedByDate ?? true
+  const tagDates = Object.fromEntries((tagsData?.tagDates || []).map((t) => [t.tag, t.createdAt]))
 
   const pickedRef = selection.repo === selectedRepo?.name ? selection.ref : null
   const selectedRef = pickedRef ?? (tags.includes('latest') ? 'latest' : tags[0]) ?? null
@@ -255,55 +258,74 @@ export default function RegistryPage({ user, notify }) {
             ) : !tags.length ? (
               <div className="empty">This repository has no tagged images.</div>
             ) : (
-              tags.map((tag) => (
-                <div
-                  key={tag}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={selectedRef === tag}
-                  className={`list-item ${selectedRef === tag ? 'active' : ''}`}
-                  onClick={() => selectTagOrDigest(tag)}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault()
-                      selectTagOrDigest(tag)
-                    }
-                  }}
-                >
-                  <div className="row gap-6 shrink">
-                    <span className="item-name">{tag}</span>
-                    {tagPulls[tag] && (
-                      <span
-                        className="pull-count"
-                        aria-label={`${tagPulls[tag].pullCount} pulls`}
-                        title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
-                      >
-                        <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="item-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="ghost icon-btn sm"
-                      aria-label={`Copy docker pull command for ${tag}`}
-                      title={`Copy docker pull ${host}/${selectedRepo.name}:${tag}`}
-                      onClick={() => copyText(`docker pull ${host}/${selectedRepo.name}:${tag}`, 'Pull command')}
-                    >
-                      <Icon name="copy" size={13} />
-                    </button>
-                    {tagsData.canDelete && (
+              <>
+                {!sortedByDate && (
+                  <p className="list-note">Listed by name: this repository has too many tags to sort them by build date.</p>
+                )}
+                {tags.map((tag) => (
+                  <div
+                    key={tag}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedRef === tag}
+                    className={`list-item ${selectedRef === tag ? 'active' : ''}`}
+                    onClick={() => selectTagOrDigest(tag)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        selectTagOrDigest(tag)
+                      }
+                    }}
+                  >
+                    <div className="tag-text shrink">
+                      <span className="item-name">{tag}</span>
+                      {(sortedByDate || tagPulls[tag]) && (
+                        <span className="tag-meta">
+                          {sortedByDate &&
+                            (tagDates[tag] ? (
+                              <time dateTime={tagDates[tag]} title={`Built ${formatDate(tagDates[tag])}`}>
+                                {formatAge(tagDates[tag])}
+                              </time>
+                            ) : (
+                              <span title="The image records no build time, or a fixed one such as 1 January 1970 from a reproducible build.">
+                                No build date
+                              </span>
+                            ))}
+                          {tagPulls[tag] && (
+                            <span
+                              className="pull-count"
+                              aria-label={`${tagPulls[tag].pullCount} pulls`}
+                              title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
+                            >
+                              <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="item-actions" onClick={(e) => e.stopPropagation()}>
                       <button
-                        className="ghost danger icon-btn sm"
-                        aria-label={`Delete tag ${tag}`}
-                        title={`Delete ${tag}`}
-                        onClick={() => handleDeleteManifest(tag)}
+                        className="ghost icon-btn sm"
+                        aria-label={`Copy docker pull command for ${tag}`}
+                        title={`Copy docker pull ${host}/${selectedRepo.name}:${tag}`}
+                        onClick={() => copyText(`docker pull ${host}/${selectedRepo.name}:${tag}`, 'Pull command')}
                       >
-                        <Icon name="trash" size={13} />
+                        <Icon name="copy" size={13} />
                       </button>
-                    )}
+                      {tagsData.canDelete && (
+                        <button
+                          className="ghost danger icon-btn sm"
+                          aria-label={`Delete tag ${tag}`}
+                          title={`Delete ${tag}`}
+                          onClick={() => handleDeleteManifest(tag)}
+                        >
+                          <Icon name="trash" size={13} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                ))}
+              </>
             )}
           </div>
         </section>
