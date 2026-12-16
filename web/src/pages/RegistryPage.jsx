@@ -59,13 +59,25 @@ export default function RegistryPage({ user, notify }) {
   const gcQuery = useApiQuery(isAdmin ? '/api/v1/Registry/garbage-collection' : null)
   const gcStatus = gcQuery.data ?? gcQuery.previousData
 
+  // On a phone the panes are stacked, and the one a pick fills can start near or below the bottom of the screen:
+  // bring it up when it starts in the lower half.
+  function reveal(paneLabel) {
+    const pane = document.querySelector(`section.pane[aria-label="${paneLabel}"]`)
+    if (!pane || !window.matchMedia('(max-width: 860px)').matches) return
+    if (pane.getBoundingClientRect().top <= window.innerHeight / 2) return
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    pane.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  }
+
   function selectRepository(repo) {
     setRefreshTagsOf(null)
     setSelection({ repo: repo.name, ref: null, platform: null })
+    reveal('Tags')
   }
 
   function selectTagOrDigest(reference, platform = null) {
     setSelection({ repo: selectedRepo.name, ref: reference, platform })
+    if (!platform) reveal('Image details')
   }
 
   // Reloads the selected repository's tags from the registry and shows its default tag again.

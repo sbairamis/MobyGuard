@@ -525,6 +525,8 @@ code.code-sm { font-size: 12px; }
   .explorer { grid-template-columns: 1fr; }
   .explorer .pane + .pane { border-left: 0; border-top: 1px solid var(--border); }
   .explorer .pane:nth-child(1), .explorer .pane:nth-child(2) { max-height: 300px; }
+  .explorer .pane { scroll-margin-top: 12px; }
+  .explorer .pane:nth-child(3) { min-height: calc(100svh - 24px); }
   .pane-body.inspect { padding: 16px; }
   .filter-field, .filter-value { width: 100%; }
   .card.tight .table-wrap table { min-width: 720px; }
