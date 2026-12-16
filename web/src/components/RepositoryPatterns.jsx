@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import Icon from './Icon'
 import { describePattern, includedBy, isValidRepositoryPattern, parseRepositoryPatterns } from '../repositoryPatterns'
 
@@ -18,11 +18,14 @@ export function PatternList({ patterns }) {
 
 /**
  * Picks repositories for a policy or channel: type names or patterns, or select repositories that exist in the
- * registry. `value` is the list of patterns; typed text is added on Enter, a comma, the Add button or leaving the
- * field, so it is never lost when the form is saved.
+ * registry. `value` is the list of patterns. Typed text is added on Enter, a comma, the Add button or when focus
+ * leaves the field, so it is never lost when the form is saved. It also searches the registry's repositories
+ * listed below the field; selecting one there clears the search instead of adding it.
  */
 export default function RepositoryPatternField({ value, onChange, repositories = [] }) {
   const [text, setText] = useState('')
+  const inputRef = useRef(null)
+  const pickerRef = useRef(null)
   const labelId = useId()
   const hintId = useId()
   const errorId = useId()
@@ -31,6 +34,18 @@ export default function RepositoryPatternField({ value, onChange, repositories =
     .filter(isValidRepositoryPattern)
     .map((pattern) => [pattern, includedBy(value, pattern)])
     .filter(([, by]) => by)
+
+  // A name finds the repositories that contain it, a pattern the ones it covers.
+  const query = parseRepositoryPatterns(text).at(-1) ?? ''
+  const matches = (pattern, repository) => {
+    const name = repository.toLowerCase()
+    return name === pattern || includedBy([pattern], name) !== null
+  }
+  const shown = query ? repositories.filter((r) => r.toLowerCase().includes(query) || matches(query, r)) : repositories
+  const matchNothing =
+    repositories.length > 0
+      ? value.filter((pattern) => isValidRepositoryPattern(pattern) && !repositories.some((r) => matches(pattern, r)))
+      : []
 
   function commit() {
     const items = parseRepositoryPatterns(text)
@@ -45,11 +60,22 @@ export default function RepositoryPatternField({ value, onChange, repositories =
     onChange(value.includes(name) ? value.filter((pattern) => pattern !== name) : [...value, name])
   }
 
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`
+
   return (
-    <div className="field" role="group" aria-labelledby={labelId}>
+    <div
+      className="field"
+      role="group"
+      aria-labelledby={labelId}
+      onBlur={(e) => {
+        // Moving to the Add button or to the list is still choosing; only leaving the field adds what was typed.
+        if (!e.currentTarget.contains(e.relatedTarget)) commit()
+      }}
+    >
       <span id={labelId}>Repositories</span>
       <div className="input-with-button">
         <input
+          ref={inputRef}
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -57,9 +83,11 @@ export default function RepositoryPatternField({ value, onChange, repositories =
             if (e.key === 'Enter' || e.key === ',') {
               e.preventDefault()
               commit()
+            } else if (e.key === 'ArrowDown' && query && shown.length > 0) {
+              e.preventDefault()
+              pickerRef.current?.querySelector('button')?.focus()
             }
           }}
-          onBlur={commit}
           spellCheck={false}
           aria-label="Repository or pattern to add"
           aria-describedby={invalid.length > 0 ? `${hintId} ${errorId}` : hintId}
@@ -70,8 +98,17 @@ export default function RepositoryPatternField({ value, onChange, repositories =
         </button>
       </div>
       <span className="field-hint" id={hintId}>
-        Press Enter or type a comma to add each one. Use <code>namespace/*</code> for a whole namespace, or{' '}
-        <code>*</code> for every repository.
+        {repositories.length > 0 ? (
+          <>
+            Type to search the list below. Press Enter or type a comma to add what you typed: a name,{' '}
+            <code>namespace/*</code> for a whole namespace, or <code>*</code> for every repository.
+          </>
+        ) : (
+          <>
+            Press Enter or type a comma to add each one. Use <code>namespace/*</code> for a whole namespace, or{' '}
+            <code>*</code> for every repository.
+          </>
+        )}
       </span>
 
       {value.length > 0 && (
@@ -86,8 +123,16 @@ export default function RepositoryPatternField({ value, onChange, repositories =
                 title={!valid ? 'Not a repository name or pattern' : by ? `Already included by ${by}` : describePattern(pattern)}
               >
                 {pattern}
-                <button type="button" aria-label={`Remove ${pattern}`} onClick={() => toggle(pattern)}>
-                  ×
+                <button
+                  type="button"
+                  aria-label={`Remove ${pattern}`}
+                  title={`Remove ${pattern}`}
+                  onClick={() => {
+                    toggle(pattern)
+                    inputRef.current?.focus()
+                  }}
+                >
+                  <Icon name="close" size={12} />
                 </button>
               </span>
             )
@@ -107,6 +152,19 @@ export default function RepositoryPatternField({ value, onChange, repositories =
         </span>
       )}
 
+      {matchNothing.length > 0 && (
+        <span className="field-hint">
+          {matchNothing.map((pattern, i) => (
+            <span key={pattern}>
+              {i > 0 && ', '}
+              <code>{pattern}</code>
+            </span>
+          ))}{' '}
+          {matchNothing.length === 1 ? 'matches' : 'match'} no repository in the registry yet. That is fine for one
+          you have not pushed yet; otherwise, check the name.
+        </span>
+      )}
+
       {invalid.length > 0 && (
         <span className="field-error" id={errorId}>
           {invalid.length === 1 ? `${invalid[0]} is not` : `${invalid.join(', ')} are not`} a repository name or
@@ -116,35 +174,44 @@ export default function RepositoryPatternField({ value, onChange, repositories =
 
       {repositories.length > 0 && (
         <div className="mt-4">
-          <div className="field-hint mb-4">
-            Repositories in the registry: select to add or remove
-            {repositories.some((r) => !value.includes(r.toLowerCase()) && includedBy(value, r.toLowerCase()))
+          <div className="field-hint mb-4" aria-live="polite">
+            {!query
+              ? 'Repositories in the registry: select to add or remove'
+              : shown.length > 0
+                ? `${shown.length} of ${count(repositories.length, 'repository', 'repositories')} ${shown.length === 1 ? 'matches' : 'match'} “${query}”: select to add or remove`
+                : `No repository in the registry matches “${query}”. Press Enter to add it as typed.`}
+            {shown.some((r) => !value.includes(r.toLowerCase()) && includedBy(value, r.toLowerCase()))
               ? '. Dashed ones are already included by a pattern above.'
               : ''}
           </div>
-          <div className="repo-picker" role="group" aria-label="Repositories in the registry">
-            {repositories.map((repository) => {
-              const name = repository.toLowerCase()
-              const selected = value.includes(name)
-              const by = selected ? null : includedBy(value, name)
-              return (
-                <button
-                  key={repository}
-                  type="button"
-                  className={`repo-option${selected ? ' selected' : ''}${by ? ' covered' : ''}`}
-                  onClick={() => {
-                    if (!by) toggle(repository)
-                  }}
-                  aria-pressed={selected}
-                  aria-disabled={by ? 'true' : undefined}
-                  title={by ? `Included by ${by}` : undefined}
-                >
-                  {repository}
-                  {by && <span className="visually-hidden">, included by {by}</span>}
-                </button>
-              )
-            })}
-          </div>
+          {shown.length > 0 && (
+            <div className="repo-picker" role="group" aria-label="Repositories in the registry" ref={pickerRef}>
+              {shown.map((repository) => {
+                const name = repository.toLowerCase()
+                const selected = value.includes(name)
+                const by = selected ? null : includedBy(value, name)
+                return (
+                  <button
+                    key={repository}
+                    type="button"
+                    className={`repo-option${selected ? ' selected' : ''}${by ? ' covered' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (by) return
+                      toggle(repository)
+                      setText('')
+                    }}
+                    aria-pressed={selected}
+                    aria-disabled={by ? 'true' : undefined}
+                    title={by ? `Included by ${by}` : undefined}
+                  >
+                    {repository}
+                    {by && <span className="visually-hidden">, included by {by}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

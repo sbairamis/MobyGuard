@@ -10,6 +10,7 @@ using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
+using MobyGuard.Repos;
 
 namespace Tests;
 
@@ -141,6 +142,65 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
     }
 
     [Fact]
+    public async Task GetManifestTags_NamesEveryTagThatGoesWithTheImage_ForCallersWhoMayDelete()
+    {
+        var otherDigest = "sha256:" + new string('a', 64);
+        _factory.RegistryHandler.SetDemoTagManifest("pr-482", FakeDockerRegistryHandler.DemoDigest, "2026-12-09T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("latest", FakeDockerRegistryHandler.DemoDigest, "2026-12-09T10:00:00Z");
+        _factory.RegistryHandler.SetDemoTagManifest("1.25.4", otherDigest, "2024-05-03T10:00:00Z");
+
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        await GrantUserPullOnlyOnTeamAAsync(adminClient);
+
+        var shared = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(shared);
+        Assert.Equal(FakeDockerRegistryHandler.DemoDigest, shared.Digest);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], shared.Tags);
+        Assert.True(shared.AllTagsChecked);
+
+        var byDigest = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            $"/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference={FakeDockerRegistryHandler.DemoDigest}",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(byDigest);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], byDigest.Tags);
+
+        var userClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.User);
+        var forbidden = await userClient.GetAsync(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        var unknown = await adminClient.GetAsync(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=no-such-tag",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // A tag that cannot be read may point to the image too, so the answer says the list may be incomplete.
+        _factory.RegistryHandler.FailRequests(p => p.EndsWith("/manifests/1.25.4", StringComparison.Ordinal), HttpMethod.Head);
+        var partial = await adminClient.GetFromJsonAsync<RegistryManifestTagsDto>(
+            "/api/v1/Registry/manifest/tags?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(partial);
+        Assert.Equal(["latest", "pr-482", "v1.0.0"], partial.Tags);
+        Assert.False(partial.AllTagsChecked);
+        _factory.RegistryHandler.ClearFaults();
+
+        // What the dialog names is what the delete removes.
+        var delete = await adminClient.DeleteAsync(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=pr-482",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        var tagsAfter = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(
+            "/api/v1/Registry/tags?repositoryName=team-a/demo-app&refresh=true",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(tagsAfter);
+        Assert.Equal(["1.25.4"], tagsAfter.Tags);
+    }
+
+    [Fact]
     public async Task CatalogAndTagsCaching_SearchAndForceRefresh_WorksEndToEnd()
     {
         var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
@@ -201,6 +261,129 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
             TestContext.Current.CancellationToken);
         Assert.Equal(["v1.0.0", "v2.0.0"], refreshedTags!.Tags);
         Assert.Equal(2, _factory.RegistryHandler.TagsRequestCount);
+    }
+
+    private const string DemoTagsUrl = "/api/v1/Registry/tags?repositoryName=team-a/demo-app";
+
+    private int ManifestReads() => _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/manifests/", StringComparison.Ordinal));
+
+    private int ConfigReads() => _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/blobs/", StringComparison.Ordinal));
+
+    [Fact]
+    public async Task GetTags_ListsTheNewestBuildFirst_AndTagsWithoutARealDateLastByName()
+    {
+        var registry = _factory.RegistryHandler;
+        registry.SetDemoTagManifest("2.0.0", "sha256:a200000000000000000000000000000000000000000000000000000000000000", "2026-12-01T09:00:00Z");
+        registry.SetDemoTagManifest("1.5.0", "sha256:a150000000000000000000000000000000000000000000000000000000000000", "2026-11-20T09:00:00Z");
+        // v1.0.0 is built 2026-11-14T12:00:00Z; latest is the same image.
+        registry.SetDemoTagManifest("latest", FakeDockerRegistryHandler.DemoDigest, "2026-11-14T12:00:00Z");
+        registry.SetDemoTagManifest("reproducible", "sha256:a197000000000000000000000000000000000000000000000000000000000000", "1970-01-01T00:00:00Z");
+        registry.SetDemoTagManifest("no-date", "sha256:a000000000000000000000000000000000000000000000000000000000000000", string.Empty);
+        registry.SetDemoTagManifest("broken", "sha256:abad000000000000000000000000000000000000000000000000000000000000", "2026-12-15T09:00:00Z");
+        registry.FailRequests(path => path.EndsWith("/manifests/broken", StringComparison.Ordinal), HttpMethod.Get);
+
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(tags);
+        Assert.True(tags.SortedByDate);
+        Assert.Equal(["2.0.0", "1.5.0", "latest", "v1.0.0", "broken", "no-date", "reproducible"], tags.Tags);
+        Assert.Equal(
+            [
+                ("2.0.0", new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc)),
+                ("1.5.0", new DateTime(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc)),
+                ("latest", new DateTime(2026, 11, 14, 12, 0, 0, DateTimeKind.Utc)),
+                ("v1.0.0", new DateTime(2026, 11, 14, 12, 0, 0, DateTimeKind.Utc))
+            ],
+            tags.TagDates.Select(d => (d.Tag, d.CreatedAt.ToUniversalTime())));
+
+        // A tag that could not be read is tried again on the next load.
+        registry.ClearFaults();
+        var retried = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, TestContext.Current.CancellationToken);
+        Assert.Equal("broken", retried!.Tags[0]);
+    }
+
+    [Fact]
+    public async Task GetTags_ReadsEachImageOnce_AndReadsAPushedTagAgain()
+    {
+        var registry = _factory.RegistryHandler;
+        registry.SetDemoTagManifest("1.0.0", "sha256:b100000000000000000000000000000000000000000000000000000000000000", "2026-11-01T09:00:00Z");
+        registry.SetDemoTagManifest("2.0.0", "sha256:b200000000000000000000000000000000000000000000000000000000000000", "2026-11-02T09:00:00Z");
+        registry.ResponseDelay = TimeSpan.FromMilliseconds(20);
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Two loads at the same time read each tag once.
+        var loads = await Task.WhenAll(
+            adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, ct),
+            adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, ct));
+        Assert.All(loads, load => Assert.Equal(["v1.0.0", "2.0.0", "1.0.0"], load!.Tags));
+        Assert.Equal(3, ManifestReads());
+        Assert.Equal(3, ConfigReads());
+
+        registry.RequestLog.Clear();
+        await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, ct);
+        Assert.Equal(0, ManifestReads());
+        Assert.Equal(0, ConfigReads());
+
+        // 1.0.0 is pushed again as a new build: the push event makes it the only tag read again.
+        const string rebuiltDigest = "sha256:b300000000000000000000000000000000000000000000000000000000000000";
+        registry.SetDemoTagManifest("1.0.0", rebuiltDigest, "2026-12-01T09:00:00Z");
+        var registryClient = _factory.CreateClient();
+        registryClient.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+        var pushRes = await registryClient.PostAsJsonAsync("/api/v1/Registry/events", new RegistryEventEnvelopeDto
+        {
+            Events =
+            [
+                new RegistryEventItemDto
+                {
+                    Id = "evt-push-rebuild",
+                    Action = "push",
+                    Target = new RegistryEventTargetDto
+                    {
+                        MediaType = "application/vnd.docker.distribution.manifest.v2+json",
+                        Repository = "team-a/demo-app",
+                        Tag = "1.0.0",
+                        Digest = rebuiltDigest
+                    },
+                    Actor = new RegistryEventActorDto { Name = "ci-bot" }
+                }
+            ]
+        }, ct);
+        Assert.Equal(HttpStatusCode.OK, pushRes.StatusCode);
+
+        registry.RequestLog.Clear();
+        var afterPush = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, ct);
+        Assert.Equal(["1.0.0", "v1.0.0", "2.0.0"], afterPush!.Tags);
+        Assert.Equal(["GET /v2/team-a/demo-app/manifests/1.0.0"], registry.RequestLog.Where(r => r.Contains("/manifests/", StringComparison.Ordinal)));
+        Assert.Equal(1, ConfigReads());
+
+        // Refresh reads which image each tag points to again, but no image read before.
+        registry.RequestLog.Clear();
+        var refreshed = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl + "&refresh=true", ct);
+        Assert.Equal(["1.0.0", "v1.0.0", "2.0.0"], refreshed!.Tags);
+        Assert.Equal(3, ManifestReads());
+        Assert.Equal(0, ConfigReads());
+    }
+
+    [Fact]
+    public async Task GetTags_ListsByName_WhenThereAreTooManyTagsToReadTheirDates()
+    {
+        var registry = _factory.RegistryHandler;
+        for (var i = RegistryRepository.MaxTagsToDate; i > 0; i--)
+        {
+            registry.AddDemoTag($"build-{i:D4}");
+        }
+
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(tags);
+        Assert.False(tags.SortedByDate);
+        Assert.Empty(tags.TagDates);
+        Assert.Equal(RegistryRepository.MaxTagsToDate + 1, tags.Tags.Count);
+        Assert.Equal(["build-0001", "build-0002"], tags.Tags.Take(2));
+        Assert.Equal(0, ManifestReads());
     }
 
     [Fact]

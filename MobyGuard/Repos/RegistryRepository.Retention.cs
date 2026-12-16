@@ -155,7 +155,7 @@ public partial class RegistryRepository
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            logger.LogWarning(ex, "Unable to read {Repository}:{Tag} for retention", LogSanitizer.Clean(repoName), LogSanitizer.Clean(tag));
+            logger.LogWarning(ex, "Unable to read {Repository}:{Tag}", LogSanitizer.Clean(repoName), LogSanitizer.Clean(tag));
             return (tag, null, "Could not read manifest (registry unreachable)");
         }
     }
@@ -237,19 +237,19 @@ public partial class RegistryRepository
         }
         catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
         {
-            logger.LogWarning(ex, "An image config in {Repository} is too large to read for retention", LogSanitizer.Clean(repoName));
+            logger.LogWarning(ex, "An image config in {Repository} is too large to read", LogSanitizer.Clean(repoName));
             return ImageDetails.Unreadable("Image config is too large to read, so its creation date is unknown");
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            logger.LogWarning(ex, "Unable to read an image config in {Repository} for retention", LogSanitizer.Clean(repoName));
+            logger.LogWarning(ex, "Unable to read an image config in {Repository}", LogSanitizer.Clean(repoName));
             return ImageDetails.Unreadable("Could not read image config (registry unreachable), so its creation date is unknown");
         }
         catch (InvalidOperationException ex)
         {
             // Valid JSON whose fields have an unexpected type or hold text that is not valid Unicode. Whoever pushes
             // an image chooses its manifest, so this must not end the run for other repositories.
-            logger.LogWarning(ex, "Unable to read a manifest in {Repository} for retention", LogSanitizer.Clean(repoName));
+            logger.LogWarning(ex, "Unable to read a manifest in {Repository}", LogSanitizer.Clean(repoName));
             return ImageDetails.Unreadable("Could not read manifest (invalid content)");
         }
     }

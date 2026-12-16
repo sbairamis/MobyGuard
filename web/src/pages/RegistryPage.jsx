@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { api, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
+import { api, formatAge, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
 import Access from '../components/Access'
+import DeleteImageDialog from '../components/DeleteImageDialog'
 import Digest from '../components/Digest'
 import Icon from '../components/Icon'
 import { useApiQuery } from '../hooks/useApiQuery'
-import { useConfirm } from '../hooks/useConfirm'
 
 export default function RegistryPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
@@ -17,7 +17,8 @@ export default function RegistryPage({ user, notify }) {
   // Set by Refresh and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
   const [refreshCatalog, setRefreshCatalog] = useState(false)
   const [refreshTagsOf, setRefreshTagsOf] = useState(null)
-  const [confirm, confirmDialog] = useConfirm()
+  // The image being deleted, while its dialog is open. It keeps the repository it was opened for.
+  const [deleteTarget, setDeleteTarget] = useState(null)
 
   // Every answer is matched to what was asked for: on a slow registry, an earlier repository's tags or an earlier
   // tag's manifest can arrive after the one clicked since, and must not show (or offer to delete the wrong
@@ -40,6 +41,9 @@ export default function RegistryPage({ user, notify }) {
   const loadingTags = tagsQuery.loading
   const tags = tagsData?.tags || []
   const tagPulls = Object.fromEntries((tagsData?.tagPulls || []).map((t) => [t.tag, t]))
+  // Tags come newest build first. A repository with too many tags to read every build date is listed by name.
+  const sortedByDate = tagsData?.sortedByDate ?? true
+  const tagDates = Object.fromEntries((tagsData?.tagDates || []).map((t) => [t.tag, t.createdAt]))
 
   const pickedRef = selection.repo === selectedRepo?.name ? selection.ref : null
   const selectedRef = pickedRef ?? (tags.includes('latest') ? 'latest' : tags[0]) ?? null
@@ -59,13 +63,25 @@ export default function RegistryPage({ user, notify }) {
   const gcQuery = useApiQuery(isAdmin ? '/api/v1/Registry/garbage-collection' : null)
   const gcStatus = gcQuery.data ?? gcQuery.previousData
 
+  // On a phone the panes are stacked, and the one a pick fills can start near or below the bottom of the screen:
+  // bring it up when it starts in the lower half.
+  function reveal(paneLabel) {
+    const pane = document.querySelector(`section.pane[aria-label="${paneLabel}"]`)
+    if (!pane || !window.matchMedia('(max-width: 860px)').matches) return
+    if (pane.getBoundingClientRect().top <= window.innerHeight / 2) return
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    pane.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  }
+
   function selectRepository(repo) {
     setRefreshTagsOf(null)
     setSelection({ repo: repo.name, ref: null, platform: null })
+    reveal('Tags')
   }
 
   function selectTagOrDigest(reference, platform = null) {
     setSelection({ repo: selectedRepo.name, ref: reference, platform })
+    if (!platform) reveal('Image details')
   }
 
   // Reloads the selected repository's tags from the registry and shows its default tag again.
@@ -94,24 +110,15 @@ export default function RegistryPage({ user, notify }) {
     }
   }
 
-  async function handleDeleteManifest(reference) {
+  function handleDeleteManifest(reference) {
     if (!selectedRepo) return
-    const confirmed = await confirm({
-      title: `Delete ${selectedRepo.name}:${reference}?`,
-      message: 'The image is deleted from the registry. On registry:3, every tag that points to the same digest is deleted with it.',
-      confirmLabel: 'Delete image'
-    })
-    if (!confirmed) return
-    try {
-      await api.del(
-        `/api/v1/Registry/manifest?repositoryName=${encodeURIComponent(selectedRepo.name)}&reference=${encodeURIComponent(reference)}`
-      )
-      notify(`Deleted ${selectedRepo.name}:${reference}`, 'ok')
-      reloadSelectedRepository()
-      gcQuery.reload()
-    } catch (err) {
-      notify(err.message, 'err')
-    }
+    setDeleteTarget({ repository: selectedRepo.name, reference })
+  }
+
+  function handleImageDeleted() {
+    setDeleteTarget(null)
+    reloadSelectedRepository()
+    gcQuery.reload()
   }
 
   async function copyText(text, label) {
@@ -145,7 +152,7 @@ export default function RegistryPage({ user, notify }) {
         <div className="card alert-card warn" role="alert">
           <div className="row between">
             <div>
-              <b>The registry did not answer</b>
+              <b>The registry could not be read</b>
               <p className="muted alert-text">{repoError}</p>
             </div>
             <button className="sm" onClick={refreshRegistry}>Try again</button>
@@ -208,6 +215,11 @@ export default function RegistryPage({ user, notify }) {
           <div className="pane-body">
             {loadingRepos && !repos.length ? (
               <div className="empty"><span className="spin" /> Loading repositories…</div>
+            ) : repoError && !repos.length ? (
+              <div className="empty">
+                <b>No repositories to show</b>
+                <p>They appear here once the registry can be read.</p>
+              </div>
             ) : !repos.length ? (
               <div className="empty">
                 <b>No images yet</b>
@@ -263,55 +275,74 @@ export default function RegistryPage({ user, notify }) {
             ) : !tags.length ? (
               <div className="empty">This repository has no tagged images.</div>
             ) : (
-              tags.map((tag) => (
-                <div
-                  key={tag}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={selectedRef === tag}
-                  className={`list-item ${selectedRef === tag ? 'active' : ''}`}
-                  onClick={() => selectTagOrDigest(tag)}
-                  onKeyDown={(e) => {
-                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault()
-                      selectTagOrDigest(tag)
-                    }
-                  }}
-                >
-                  <div className="row gap-6 shrink">
-                    <span className="item-name">{tag}</span>
-                    {tagPulls[tag] && (
-                      <span
-                        className="pull-count"
-                        aria-label={`${tagPulls[tag].pullCount} pulls`}
-                        title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
-                      >
-                        <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="item-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      className="ghost icon-btn sm"
-                      aria-label={`Copy docker pull command for ${tag}`}
-                      title={`Copy docker pull ${host}/${selectedRepo.name}:${tag}`}
-                      onClick={() => copyText(`docker pull ${host}/${selectedRepo.name}:${tag}`, 'Pull command')}
-                    >
-                      <Icon name="copy" size={13} />
-                    </button>
-                    {tagsData.canDelete && (
+              <>
+                {!sortedByDate && (
+                  <p className="list-note">Listed by name: this repository has too many tags to sort them by build date.</p>
+                )}
+                {tags.map((tag) => (
+                  <div
+                    key={tag}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedRef === tag}
+                    className={`list-item ${selectedRef === tag ? 'active' : ''}`}
+                    onClick={() => selectTagOrDigest(tag)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        selectTagOrDigest(tag)
+                      }
+                    }}
+                  >
+                    <div className="tag-text shrink">
+                      <span className="item-name">{tag}</span>
+                      {(sortedByDate || tagPulls[tag]) && (
+                        <span className="tag-meta">
+                          {sortedByDate &&
+                            (tagDates[tag] ? (
+                              <time dateTime={tagDates[tag]} title={`Built ${formatDate(tagDates[tag])}`}>
+                                {formatAge(tagDates[tag])}
+                              </time>
+                            ) : (
+                              <span title="The image records no build time, or a fixed one such as 1 January 1970 from a reproducible build.">
+                                No build date
+                              </span>
+                            ))}
+                          {tagPulls[tag] && (
+                            <span
+                              className="pull-count"
+                              aria-label={`${tagPulls[tag].pullCount} pulls`}
+                              title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
+                            >
+                              <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="item-actions" onClick={(e) => e.stopPropagation()}>
                       <button
-                        className="ghost danger icon-btn sm"
-                        aria-label={`Delete tag ${tag}`}
-                        title={`Delete ${tag}`}
-                        onClick={() => handleDeleteManifest(tag)}
+                        className="ghost icon-btn sm"
+                        aria-label={`Copy docker pull command for ${tag}`}
+                        title={`Copy docker pull ${host}/${selectedRepo.name}:${tag}`}
+                        onClick={() => copyText(`docker pull ${host}/${selectedRepo.name}:${tag}`, 'Pull command')}
                       >
-                        <Icon name="trash" size={13} />
+                        <Icon name="copy" size={13} />
                       </button>
-                    )}
+                      {tagsData.canDelete && (
+                        <button
+                          className="ghost danger icon-btn sm"
+                          aria-label={`Delete tag ${tag}`}
+                          title={`Delete ${tag}`}
+                          onClick={() => handleDeleteManifest(tag)}
+                        >
+                          <Icon name="trash" size={13} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                ))}
+              </>
             )}
           </div>
         </section>
@@ -355,7 +386,7 @@ export default function RegistryPage({ user, notify }) {
                   </button>
                 </div>
 
-                <dl className="facts">
+                <dl className="facts framed">
                   <div>
                     <dt>Created</dt>
                     <dd>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Not recorded'}</dd>
@@ -516,10 +547,7 @@ export default function RegistryPage({ user, notify }) {
 
                 {selectedRepo?.canDelete && (
                   <div className="danger-zone">
-                    <p>
-                      Deleting removes this image from the registry. On registry:3, every tag that points to the same
-                      digest goes with it.
-                    </p>
+                    <p>Deleting removes this image from the registry, together with every tag that points to it.</p>
                     <button className="danger sm" onClick={() => handleDeleteManifest(manifest.reference)}>
                       <Icon name="trash" size={14} />
                       Delete image
@@ -531,7 +559,15 @@ export default function RegistryPage({ user, notify }) {
           </div>
         </section>
       </div>
-      {confirmDialog}
+      {deleteTarget && (
+        <DeleteImageDialog
+          repository={deleteTarget.repository}
+          reference={deleteTarget.reference}
+          notify={notify}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={handleImageDeleted}
+        />
+      )}
     </div>
   )
 }

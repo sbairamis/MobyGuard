@@ -185,7 +185,7 @@ export default function UsersPage({ user: currentUser, notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable">
           <table>
             <thead>
               <tr>
@@ -213,20 +213,27 @@ export default function UsersPage({ user: currentUser, notify }) {
                 users.map((u) => (
                   <tr key={u.id}>
                     <td>
-                      <div className="cell-title">{u.username}</div>
+                      <div className="cell-title">
+                        {u.username}
+                        {u.id === currentUser?.id && <span className="you"> (you)</span>}
+                      </div>
                       {u.description && <div className="muted user-description">{u.description}</div>}
                     </td>
-                    <td>
-                      <span className={`badge ${roleBadge(u)}`}>
-                        {u.id === 1 && u.userType === 'Admin' ? 'Admin (first)' : u.userType}
-                      </span>
+                    <td data-label="Role">
+                      {u.id === 1 && u.userType === 'Admin' ? (
+                        <span className={`badge ${roleBadge(u)}`} title="The account created at setup. No other admin can change or delete it.">
+                          First admin
+                        </span>
+                      ) : (
+                        <span className={`badge ${roleBadge(u)}`}>{u.userType}</span>
+                      )}
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={`status ${u.isActive ? 'ok' : 'off'}`}>
                         {u.isActive ? 'Active' : 'Disabled'}
                       </span>
                     </td>
-                    <td className="muted nowrap">{formatDate(u.lastLogin)}</td>
+                    <td className="muted nowrap" data-label="Last active">{formatDate(u.lastLogin)}</td>
                     {isAdmin && (
                       <td className="num">
                         <div className="actions">
@@ -240,10 +247,12 @@ export default function UsersPage({ user: currentUser, notify }) {
                               </button>
                             </>
                           )}
-                          {u.id !== currentUser?.id && u.id !== 1 && (
+                          {u.id !== currentUser?.id && u.id !== 1 ? (
                             <button className="ghost danger icon-btn sm" aria-label={`Delete user ${u.username}`} title="Delete" onClick={() => handleDeleteUser(u)}>
                               <Icon name="trash" size={14} />
                             </button>
+                          ) : (
+                            (u.id !== 1 || currentUser?.id === 1) && <span className="icon-btn-space" aria-hidden="true" />
                           )}
                         </div>
                       </td>

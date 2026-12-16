@@ -273,7 +273,7 @@ export default function RetentionPoliciesPage({ notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable wide">
           <table>
             <thead>
               <tr>
@@ -307,7 +307,7 @@ export default function RetentionPoliciesPage({ notify }) {
                       <div className="cell-title">{p.name}</div>
                       <div className="cell-sub"><PatternList patterns={parseRepositoryPatterns(p.repositoryPattern)} /></div>
                     </td>
-                    <td>
+                    <td data-label="What it deletes">
                       <div>{describeRules(p)}</div>
                       <div className="cell-sub">
                         {p.protectedTagPatterns ? (
@@ -317,7 +317,7 @@ export default function RetentionPoliciesPage({ notify }) {
                         )}
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Schedule">
                       <div className="schedule-cell">
                         <span>{p.runIntervalHours ? scheduleName(p.runIntervalHours) : 'By hand only'}</span>
                         {p.runIntervalHours > 0 && (
@@ -327,12 +327,12 @@ export default function RetentionPoliciesPage({ notify }) {
                         )}
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={`status ${p.isEnabled ? 'ok' : 'off'}`}>
                         {p.isEnabled ? 'Enabled' : 'Disabled'}
                       </span>
                     </td>
-                    <td className="nowrap">
+                    <td className="nowrap" data-label="Last run">
                       {runningId === p.id ? (
                         <span className="inline-status" role="status">
                           <span className="spin" />
@@ -512,11 +512,17 @@ export default function RetentionPoliciesPage({ notify }) {
               <dt>Protected tags</dt>
               <dd>{executionReport.protectedTagsCount}</dd>
             </div>
-            <div className="err">
+            <div className={executionReport.deletedDigestsCount > 0 ? 'err' : undefined}>
               <dt>{executionReport.dryRun ? 'Would delete' : 'Deleted'}</dt>
               <dd>
-                {executionReport.deletedDigestsCount} {executionReport.deletedDigestsCount === 1 ? 'image' : 'images'}
-                <span className="muted small"> ({executionReport.deletedTagsCount} {executionReport.deletedTagsCount === 1 ? 'tag' : 'tags'})</span>
+                {executionReport.deletedDigestsCount > 0 ? (
+                  <>
+                    {executionReport.deletedDigestsCount} {executionReport.deletedDigestsCount === 1 ? 'image' : 'images'}
+                    <span className="muted small"> ({executionReport.deletedTagsCount} {executionReport.deletedTagsCount === 1 ? 'tag' : 'tags'})</span>
+                  </>
+                ) : (
+                  'Nothing'
+                )}
               </dd>
             </div>
             {executionReport.skippedSharedDigestTagsCount > 0 && (

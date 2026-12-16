@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { formatDate } from '../api'
+import { eventActions, eventName, parseDetails, shortDigests, shortReference } from '../auditText'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Pagination from '../components/Pagination'
@@ -20,18 +21,37 @@ const FILTER_FIELDS = [
 
 const NO_FILTER = { page: 1, searchBy: '1', value: '' }
 
-// "Manifest_Pushed" reads as "Manifest pushed".
-function eventName(code) {
-  if (!code) return '—'
-  const words = code.replace(/_/g, ' ').toLowerCase()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
 function eventTone(code) {
   if (code?.endsWith('_Deleted') || code?.endsWith('_Failed')) return 'err'
   if (code?.startsWith('Password_')) return 'warn'
   if (['Token_Issued', 'Manifest_Pulled', 'Webhook_Tested', 'Login_Succeeded'].includes(code)) return 'info'
   return 'ok'
+}
+
+// An event's details as labelled values, or as stored when they are not in the usual "field: value; …" form.
+function Details({ text }) {
+  const fields = parseDetails(text)
+  if (!fields) {
+    const short = shortDigests(text)
+    return <span title={short !== text ? text : undefined}>{short}</span>
+  }
+  return (
+    <dl className="audit-details">
+      {fields.map((f, i) => (
+        <div key={i}>
+          <dt>{f.label}:</dt>
+          <dd>
+            {f.value ?? (
+              <>
+                {f.before} <span aria-hidden="true">→</span>
+                <span className="visually-hidden">changed to</span> {f.after}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
 }
 
 export default function AuditLogsPage({ notify }) {
@@ -95,14 +115,14 @@ export default function AuditLogsPage({ notify }) {
       />
 
       <div className="card tight">
-        <div className="table-wrap">
+        <div className="table-wrap stackable wide">
           <table>
             <thead>
               <tr>
                 <th>When</th>
                 <th>Event</th>
                 <th>Who</th>
-                <th>What</th>
+                <th className="audit-what">What</th>
                 <th>Details</th>
               </tr>
             </thead>
@@ -120,33 +140,44 @@ export default function AuditLogsPage({ notify }) {
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="muted nowrap">{formatDate(log.createdAt, { seconds: true })}</td>
-                    <td className="nowrap">
-                      <span className={`badge ${eventTone(log.description)}`} title={log.description}>
-                        {eventName(log.description)}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="cell-title" title={log.actorUserId != null ? `User ID ${log.actorUserId}` : undefined}>
-                        {log.username}
-                      </div>
-                      {log.clientIp && <div className="cell-sub mono">{log.clientIp}</div>}
-                    </td>
-                    <td>
-                      {log.repository && <div><code className="code-sm">{log.repository}</code></div>}
-                      {log.target && (
-                        <div className={log.repository ? 'cell-sub' : ''} title={log.targetUserId != null ? `User ID ${log.targetUserId}` : undefined}>
-                          {log.target}
+                logs.map((log) => {
+                  const reference = shortReference(log.repository)
+                  const actions = eventActions(log.description, log.actions)
+                  return (
+                    <tr key={log.id}>
+                      <td className="muted nowrap" data-label="When">{formatDate(log.createdAt, { seconds: true })}</td>
+                      <td className="nowrap" data-label="Event">
+                        <span className={`badge ${eventTone(log.description)}`} title={log.description}>
+                          {eventName(log.description)}
+                        </span>
+                      </td>
+                      <td data-label="Who">
+                        <div className="cell-title" title={log.actorUserId != null ? `User ID ${log.actorUserId}` : undefined}>
+                          {log.username}
                         </div>
-                      )}
-                      {log.actions && <div className="cell-sub">{log.actions.split(',').map((a) => a.trim()).join(', ')}</div>}
-                      {!log.repository && !log.target && !log.actions && <span className="dim">—</span>}
-                    </td>
-                    <td className="muted small">{log.details || '—'}</td>
-                  </tr>
-                ))
+                        {log.clientIp && <div className="cell-sub mono">{log.clientIp}</div>}
+                      </td>
+                      <td data-label="What" className={reference || log.target || actions ? undefined : 'blank'}>
+                        {reference && (
+                          <div>
+                            <code className="code-sm" title={reference !== log.repository ? log.repository : undefined}>{reference}</code>
+                            {actions && <span className="cell-sub"> {actions}</span>}
+                          </div>
+                        )}
+                        {log.target && (
+                          <div className={reference ? 'cell-sub' : ''} title={log.targetUserId != null ? `User ID ${log.targetUserId}` : undefined}>
+                            {log.target}
+                          </div>
+                        )}
+                        {!reference && actions && <div className="cell-sub">{actions}</div>}
+                        {!reference && !log.target && !actions && <span className="dim">—</span>}
+                      </td>
+                      <td className={`small${log.details ? '' : ' muted blank'}`} data-label="Details">
+                        {log.details ? <Details text={log.details} /> : '—'}
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>
