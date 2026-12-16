@@ -145,7 +145,7 @@ export default function RegistryPage({ user, notify }) {
         <div className="card alert-card warn" role="alert">
           <div className="row between">
             <div>
-              <b>The registry did not answer</b>
+              <b>The registry could not be read</b>
               <p className="muted alert-text">{repoError}</p>
             </div>
             <button className="sm" onClick={refreshRegistry}>Try again</button>
@@ -208,6 +208,11 @@ export default function RegistryPage({ user, notify }) {
           <div className="pane-body">
             {loadingRepos && !repos.length ? (
               <div className="empty"><span className="spin" /> Loading repositories…</div>
+            ) : repoError && !repos.length ? (
+              <div className="empty">
+                <b>No repositories to show</b>
+                <p>They appear here once the registry can be read.</p>
+              </div>
             ) : !repos.length ? (
               <div className="empty">
                 <b>No images yet</b>
