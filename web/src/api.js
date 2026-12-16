@@ -99,7 +99,9 @@ async function request(method, path, body) {
       window.dispatchEvent(new CustomEvent('mobyguard:unauthorized'))
     }
     const detail = data?.detail || data?.title || (typeof data === 'string' && data) || `HTTP ${res.status}`
-    throw new Error(formatErrorMessage(detail))
+    const error = new Error(formatErrorMessage(detail))
+    error.status = res.status
+    throw error
   }
 
   return data
