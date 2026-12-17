@@ -14,6 +14,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MobyGuard.Auth;
 using MobyGuard.Database.Context;
@@ -211,6 +212,13 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyn
             services.AddHttpClient("OutboundWebhook")
                 .ConfigurePrimaryHttpMessageHandler(() => OutboundWebhookHandler);
         });
+
+        // The test server cannot limit the size of a request body, and ASP.NET Core warns about that twice on every
+        // request to an endpoint with [RequestSizeLimit]: more than half of the test output. The limits are tested on
+        // Kestrel, by UserControllerTests.AnonymousEndpoints_RefuseAnOversizedBody.
+        builder.ConfigureLogging(logging => logging
+            .AddFilter("Microsoft.AspNetCore.Routing.EndpointRoutingMiddleware", LogLevel.Error)
+            .AddFilter("Microsoft.AspNetCore.Mvc.Filters.RequestSizeLimitFilter", LogLevel.Error));
     }
 
     private sealed class TestClientAddressStartupFilter : IStartupFilter

@@ -14,6 +14,14 @@ public class SaveRetentionPolicyDto
 
     public int? KeepLastCount { get; set; }
 
+    /// <summary>Tag patterns Keep Last counts; empty counts every tag. Needs <see cref="KeepLastCount"/>.</summary>
+    [MaxLength(500)]
+    public string CountedTagPatterns { get; set; } = string.Empty;
+
+    /// <summary>Tag patterns Keep Last never counts. Needs <see cref="KeepLastCount"/>.</summary>
+    [MaxLength(500)]
+    public string UncountedTagPatterns { get; set; } = string.Empty;
+
     public int? MaxAgeDays { get; set; }
 
     [MaxLength(500)]

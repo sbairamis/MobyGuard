@@ -18,11 +18,16 @@ MobyGuard runs next to the official Docker registry (`registry:2` or `registry:3
 out: accounts, permissions per repository, retention policies and an audit log. It is a single container with an
 embedded SQLite database, for teams that have outgrown `htpasswd` but do not need a platform such as Harbor.
 
+<p align="center">
+  <img src="docs/dashboard.gif" width="838" alt="MobyGuard dashboard: browsing images and multi-platform layers, previewing retention policies, and managing notifications, access policies, users and the audit log" />
+</p>
+
 ## Features
 
 - **Permissions.** Pull, push and delete rights per account, for one repository, a namespace or the whole registry.
 - **Dashboard.** Repositories, tags, multi-platform manifests and pull counts.
-- **Retention.** Scheduled removal of old images by count or age, with protected tags and a dry run.
+- **Retention.** Scheduled removal of old images by count or age, with protected tags, a choice of which tags count
+  (for example releases but not release candidates) and a dry run.
 - **Notifications.** Push, delete and retention events in Slack, Discord or Microsoft Teams.
 - **Audit log.** Sign-ins, registry activity and administrative changes.
 

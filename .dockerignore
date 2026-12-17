@@ -39,6 +39,7 @@ yarn-error.log*
 **/data/
 
 # Documentation
+docs/
 *.md
 
 # Temporary and swap files
