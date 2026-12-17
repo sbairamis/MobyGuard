@@ -19,6 +19,18 @@ public class RetentionPolicy
 
     public int? KeepLastCount { get; set; }
 
+    /// <summary>
+    /// Which tags Keep Last counts: a tag counts when it matches one of these patterns (every tag does when there
+    /// are none) and none of <see cref="UncountedTagPatterns"/>. An image takes one of the newest places only when
+    /// one of its tags counts; the others are judged by Max Age alone, or deleted when there is no Max Age.
+    /// </summary>
+    [MaxLength(500)]
+    public string CountedTagPatterns { get; set; } = string.Empty;
+
+    /// <summary>Tags Keep Last never counts, such as release candidates. See <see cref="CountedTagPatterns"/>.</summary>
+    [MaxLength(500)]
+    public string UncountedTagPatterns { get; set; } = string.Empty;
+
     public int? MaxAgeDays { get; set; }
 
     [MaxLength(500)]

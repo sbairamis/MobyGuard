@@ -26,7 +26,8 @@ embedded SQLite database, for teams that have outgrown `htpasswd` but do not nee
 
 - **Permissions.** Pull, push and delete rights per account, for one repository, a namespace or the whole registry.
 - **Dashboard.** Repositories, tags, multi-platform manifests and pull counts.
-- **Retention.** Scheduled removal of old images by count or age, with protected tags and a dry run.
+- **Retention.** Scheduled removal of old images by count or age, with protected tags, a choice of which tags count
+  (for example releases but not release candidates) and a dry run.
 - **Notifications.** Push, delete and retention events in Slack, Discord or Microsoft Teams.
 - **Audit log.** Sign-ins, registry activity and administrative changes.
 
