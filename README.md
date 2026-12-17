@@ -19,9 +19,7 @@ out: accounts, permissions per repository, retention policies and an audit log. 
 embedded SQLite database, for teams that have outgrown `htpasswd` but do not need a platform such as Harbor.
 
 <p align="center">
-  <a href="docs/dashboard.gif"><img src="docs/dashboard.png" width="100%" alt="MobyGuard dashboard: browsing images and multi-platform layers, previewing retention policies, and managing notifications, access policies, users and the audit log" /></a>
-  <br />
-  <sub><a href="docs/dashboard.gif">Open full-size animated walkthrough</a></sub>
+  <img src="docs/dashboard.gif" width="838" alt="MobyGuard dashboard: browsing images and multi-platform layers, previewing retention policies, and managing notifications, access policies, users and the audit log" />
 </p>
 
 ## Features
