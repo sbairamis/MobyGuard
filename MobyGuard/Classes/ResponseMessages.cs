@@ -76,6 +76,8 @@ public class ResponseMessages
 
     public const string InvalidRetentionPolicyRule = "_invalidRetentionPolicyRule";
     public const string InvalidProtectedTagPattern = "_invalidProtectedTagPattern";
+    public const string InvalidCountedTagPattern = "_invalidCountedTagPattern";
+    public const string TagCountingNeedsKeepLast = "_tagCountingNeedsKeepLast";
     public const string RetentionRunInProgress = "_retentionRunInProgress";
     public const string RetentionRunNotFound = "_retentionRunNotFound";
 

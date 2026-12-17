@@ -6,6 +6,8 @@ public class RetentionPolicyDto
     public string Name { get; set; } = string.Empty;
     public string RepositoryPattern { get; set; } = "*";
     public int? KeepLastCount { get; set; }
+    public string CountedTagPatterns { get; set; } = string.Empty;
+    public string UncountedTagPatterns { get; set; } = string.Empty;
     public int? MaxAgeDays { get; set; }
     public string ProtectedTagPatterns { get; set; } = "latest";
     public bool IsEnabled { get; set; }

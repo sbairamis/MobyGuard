@@ -60,6 +60,8 @@ const FIELDS = {
   name: 'Name',
   pattern: 'Repositories',
   keepLast: 'Keep the newest',
+  countedTags: 'Counted tags',
+  uncountedTags: 'Tags not counted',
   maxAgeDays: 'Delete after',
   protected: 'Protected tags',
   intervalHours: 'Runs',
@@ -85,7 +87,7 @@ const FIELDS = {
 }
 
 const SCHEDULES = { 1: 'every hour', 24: 'every day', 168: 'every week', 720: 'every 30 days' }
-const LISTS = new Set(['pattern', 'protected', 'events', 'actions'])
+const LISTS = new Set(['pattern', 'protected', 'countedTags', 'uncountedTags', 'events', 'actions'])
 
 function formatValue(key, raw) {
   const value = raw.trim()

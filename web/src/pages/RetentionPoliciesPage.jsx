@@ -52,6 +52,18 @@ function describeRules(policy) {
   return 'Nothing: no rule set'
 }
 
+// Which tags Keep the newest counts, when it counts only some: "Counts v*, not *.rc.*".
+function describeCounting(policy) {
+  if (policy.keepLastCount == null) return null
+  const counted = splitPatterns(policy.countedTagPatterns)
+  const uncounted = splitPatterns(policy.uncountedTagPatterns)
+  if (!counted.length && !uncounted.length) return null
+  const list = (patterns) => <span className="mono">{patterns.join(', ')}</span>
+  if (!uncounted.length) return <>Counts {list(counted)}</>
+  if (!counted.length) return <>Counts all tags but {list(uncounted)}</>
+  return <>Counts {list(counted)}, not {list(uncounted)}</>
+}
+
 export default function RetentionPoliciesPage({ notify }) {
   const policiesQuery = useApiQuery('/api/v1/RetentionPolicy', { onError: (err) => notify(err.message, 'err') })
   const policies = (policiesQuery.data ?? policiesQuery.previousData) || []
@@ -66,6 +78,8 @@ export default function RetentionPoliciesPage({ notify }) {
   const [name, setName] = useState('')
   const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [keepLastCount, setKeepLastCount] = useState('10')
+  const [countedTagPatterns, setCountedTagPatterns] = useState('')
+  const [uncountedTagPatterns, setUncountedTagPatterns] = useState('')
   const [maxAgeDays, setMaxAgeDays] = useState('')
   const [protectedTagPatterns, setProtectedTagPatterns] = useState('latest,prod*,v*')
   const [runIntervalHours, setRunIntervalHours] = useState('24')
@@ -148,6 +162,8 @@ export default function RetentionPoliciesPage({ notify }) {
     setName('')
     setRepositoryPatterns(['*'])
     setKeepLastCount('10')
+    setCountedTagPatterns('')
+    setUncountedTagPatterns('')
     setMaxAgeDays('')
     setProtectedTagPatterns('latest,prod*,v*')
     setRunIntervalHours('24')
@@ -160,6 +176,8 @@ export default function RetentionPoliciesPage({ notify }) {
     setName(policy.name)
     setRepositoryPatterns(parseRepositoryPatterns(policy.repositoryPattern))
     setKeepLastCount(policy.keepLastCount != null ? String(policy.keepLastCount) : '')
+    setCountedTagPatterns(policy.countedTagPatterns || '')
+    setUncountedTagPatterns(policy.uncountedTagPatterns || '')
     setMaxAgeDays(policy.maxAgeDays != null ? String(policy.maxAgeDays) : '')
     setProtectedTagPatterns(policy.protectedTagPatterns || '')
     setRunIntervalHours(policy.runIntervalHours != null ? String(policy.runIntervalHours) : '')
@@ -180,6 +198,9 @@ export default function RetentionPoliciesPage({ notify }) {
         name: name.trim(),
         repositoryPattern: repositoryPatterns.join(','),
         keepLastCount: keepLastCount !== '' ? Number(keepLastCount) : null,
+        // Only Keep the newest counts tags: without it the patterns are left out, not saved.
+        countedTagPatterns: keepLastCount !== '' ? countedTagPatterns.trim() : '',
+        uncountedTagPatterns: keepLastCount !== '' ? uncountedTagPatterns.trim() : '',
         maxAgeDays: maxAgeDays !== '' ? Number(maxAgeDays) : null,
         protectedTagPatterns: protectedTagPatterns.trim(),
         runIntervalHours: runIntervalHours !== '' ? Number(runIntervalHours) : null,
@@ -309,6 +330,7 @@ export default function RetentionPoliciesPage({ notify }) {
                     </td>
                     <td data-label="What it deletes">
                       <div>{describeRules(p)}</div>
+                      {describeCounting(p) && <div className="cell-sub">{describeCounting(p)}</div>}
                       <div className="cell-sub">
                         {p.protectedTagPatterns ? (
                           <>Keeps tags <span className="mono">{splitPatterns(p.protectedTagPatterns).join(', ')}</span></>
@@ -442,6 +464,39 @@ export default function RetentionPoliciesPage({ notify }) {
           <span className="field-hint">
             Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
             written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+          </span>
+
+          <div className="form-grid-2">
+            <label className="field">
+              <span>Count only tags matching <span className="field-optional">(optional)</span></span>
+              <input
+                type="text"
+                spellCheck={false}
+                disabled={keepLastCount === ''}
+                value={countedTagPatterns}
+                onChange={(e) => setCountedTagPatterns(e.target.value)}
+                placeholder="v*"
+              />
+            </label>
+
+            <label className="field">
+              <span>Don't count tags matching <span className="field-optional">(optional)</span></span>
+              <input
+                type="text"
+                spellCheck={false}
+                disabled={keepLastCount === ''}
+                value={uncountedTagPatterns}
+                onChange={(e) => setUncountedTagPatterns(e.target.value)}
+                placeholder="*.rc.*"
+              />
+            </label>
+          </div>
+          <span className="field-hint">
+            {keepLastCount === ''
+              ? 'Set Keep the newest to choose which tags it counts.'
+              : 'Only images with a counted tag take one of the newest places. The others are deleted, unless they ' +
+                'are protected or, with Delete after, still recent. Leave both empty to count every image. Patterns ' +
+                'work as in Protected tags.'}
           </span>
 
           <label className="field">

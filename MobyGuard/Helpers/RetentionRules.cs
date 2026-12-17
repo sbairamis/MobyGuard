@@ -19,23 +19,28 @@ public static class RetentionRules
         => createdAt.HasValue && createdAt.Value >= PlaceholderCreationDateCutoff;
 
     /// <summary>
-    /// Decides whether the image at <paramref name="newestFirstIndex"/> (0 = newest non-protected image) expires.
-    /// Each configured rule must agree before an image is deleted: Keep Last N is a floor that Max Age can never
-    /// cut into, and Max Age spares recent images beyond the newest N.
+    /// Decides whether an image expires. <paramref name="newestFirstIndex"/> is its place among the images Keep Last
+    /// counts (0 = the newest), or null when Keep Last does not count it; <paramref name="notCounted"/> then says why.
+    /// Each configured rule must agree before an image is deleted: Keep Last N is a floor that Max Age can never cut
+    /// into, and Max Age spares recent images beyond the newest N, counted or not.
     /// </summary>
     internal static (bool Expired, string Reason) EvaluateExpiry(
         RetentionPolicy policy,
-        int newestFirstIndex,
+        int? newestFirstIndex,
         DateTime? createdAt,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        string? notCounted = null)
     {
         var keepLast = policy.KeepLastCount;
         var maxAgeDays = policy.MaxAgeDays;
+        var images = TagCounting.Of(policy).IsFiltered ? "counted image(s)" : "image(s)";
 
         if (keepLast.HasValue && newestFirstIndex < keepLast.Value)
         {
-            return (false, $"Among the newest {keepLast.Value} image(s)");
+            return (false, $"Among the newest {keepLast.Value} {images}");
         }
+
+        var notKeptByCount = notCounted ?? (keepLast.HasValue ? $"Beyond the newest {keepLast.Value} {images}" : null);
 
         if (maxAgeDays.HasValue)
         {
@@ -49,15 +54,16 @@ public static class RetentionRules
                 return (false, $"Not older than {maxAgeDays.Value} day(s)");
             }
 
-            return (true, keepLast.HasValue
-                ? $"Beyond the newest {keepLast.Value} image(s) and older than {maxAgeDays.Value} day(s)"
+            return (true, notKeptByCount is not null
+                ? $"{notKeptByCount} and older than {maxAgeDays.Value} day(s)"
                 : $"Older than {maxAgeDays.Value} day(s)");
         }
 
-        return (true, $"Beyond the newest {keepLast!.Value} image(s)");
+        return (true, notKeptByCount ?? "No rule keeps it");
     }
 
-    internal static List<string> ParseProtectedPatterns(string? raw)
+    /// <summary>Splits protected, counted or uncounted tag patterns as they are typed or stored.</summary>
+    internal static List<string> ParseTagPatterns(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
@@ -74,7 +80,7 @@ public static class RetentionRules
 
     private static readonly char[] ProtectedTagPatternSeparators = [',', ';', ' ', '\t', '\r', '\n'];
 
-    internal static string? FindMatchingProtectedPattern(string tag, List<string> patterns)
+    internal static string? FindMatchingPattern(string tag, List<string> patterns)
     {
         foreach (var pattern in patterns)
         {
@@ -96,7 +102,7 @@ public static class RetentionRules
         IEnumerable<(string Tag, string Digest, DateTime? CreatedAt, IReadOnlyCollection<string> References)> tags,
         List<string> protectedPatterns)
         => tags
-            .Select(t => (t.Tag, t.Digest, t.CreatedAt, t.References, MatchedProtectedPattern: FindMatchingProtectedPattern(t.Tag, protectedPatterns)))
+            .Select(t => (t.Tag, t.Digest, t.CreatedAt, t.References, MatchedProtectedPattern: FindMatchingPattern(t.Tag, protectedPatterns)))
             .GroupBy(s => s.Digest, StringComparer.OrdinalIgnoreCase)
             .Select(g => new RetentionImage(
                 g.Key,
@@ -140,16 +146,24 @@ public static class RetentionRules
             }
         }
 
-        // 3. Rank the remaining images newest-first and apply the policy rules to each image.
+        // 3. Rank the remaining images newest-first and apply the policy rules to each image. Keep Last gives its
+        //    places to the images it counts, in that order; the others are left to Max Age.
         var ranked = images
             .Where(i => i.ProtectingTag is null && HasRealCreationDate(i.CreatedAt))
             .OrderByDescending(i => i.CreatedAt!.Value)
             .ThenByDescending(i => i.Tags[^1].Tag, StringComparer.Ordinal)
             .ToList();
 
-        var judged = ranked
-            .Select((image, index) => (Image: image, Expiry: EvaluateExpiry(policy, index, image.CreatedAt, nowUtc)))
-            .ToList();
+        var counting = TagCounting.Of(policy);
+        var judged = new List<(RetentionImage Image, (bool Expired, string Reason) Expiry)>(ranked.Count);
+        var place = 0;
+        foreach (var image in ranked)
+        {
+            var notCounted = policy.KeepLastCount is { } keepLast ? counting.WhyNotCounted(image, keepLast) : null;
+            judged.Add((image, notCounted is null
+                ? EvaluateExpiry(policy, place++, image.CreatedAt, nowUtc)
+                : EvaluateExpiry(policy, null, image.CreatedAt, nowUtc, notCounted)));
+        }
 
         // References already include nested images, so one pass over the kept images finds everything they need.
         var tagOfKeptImageUsing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -196,6 +210,38 @@ internal sealed record RetentionImage(
     IReadOnlyCollection<string> References)
 {
     public string? ProtectingTag => Tags.FirstOrDefault(t => t.MatchedProtectedPattern is not null).Tag;
+}
+
+/// <summary>
+/// Which tags a policy's Keep Last counts: those matching a counted pattern (every tag, when there is none) and no
+/// uncounted pattern. An image counts when one of its tags does, so a release tagged on a release candidate's
+/// image still counts as a release.
+/// </summary>
+internal sealed record TagCounting(List<string> Counted, List<string> Uncounted)
+{
+    public static TagCounting Of(RetentionPolicy policy) => new(
+        RetentionRules.ParseTagPatterns(policy.CountedTagPatterns),
+        RetentionRules.ParseTagPatterns(policy.UncountedTagPatterns));
+
+    public bool IsFiltered => Counted.Count > 0 || Uncounted.Count > 0;
+
+    public bool Counts(string tag)
+        => (Counted.Count == 0 || RetentionRules.FindMatchingPattern(tag, Counted) is not null)
+           && RetentionRules.FindMatchingPattern(tag, Uncounted) is null;
+
+    /// <summary>Why Keep Last does not count <paramref name="image"/>, or null when it does.</summary>
+    public string? WhyNotCounted(RetentionImage image, int keepLast)
+    {
+        if (!IsFiltered || image.Tags.Any(t => Counts(t.Tag)))
+        {
+            return null;
+        }
+
+        var uncounted = image.Tags.Select(t => RetentionRules.FindMatchingPattern(t.Tag, Uncounted)).FirstOrDefault(p => p is not null);
+        return uncounted is not null
+            ? $"Not counted toward the newest {keepLast} (tag matches '{uncounted}')"
+            : $"Not counted toward the newest {keepLast} (no tag matches {string.Join(" or ", Counted.Select(p => $"'{p}'"))})";
+    }
 }
 
 internal enum RetentionOutcome

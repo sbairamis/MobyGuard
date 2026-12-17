@@ -38,6 +38,8 @@ const ERROR_MESSAGES = {
   _retentionRunNotFound: 'That retention run is no longer available. Its result is in the audit log.',
   _invalidRetentionPolicyRule: 'Give the policy a name, and set Keep the newest or Delete after (days) to 1 or more.',
   _invalidProtectedTagPattern: 'Protected tags can use letters, digits, _ . - and the wildcards * and ?, separated by commas or spaces.',
+  _invalidCountedTagPattern: 'Tags to count, or not to count, can use letters, digits, _ . - and the wildcards * and ?, separated by commas or spaces.',
+  _tagCountingNeedsKeepLast: 'Choosing which tags count needs Keep the newest. Set it, or leave both tag fields empty.',
   _webhookSubscriptionNotFound: 'This channel no longer exists. Refresh the list.',
   _webhookSubscriptionAlreadyExists: 'A channel with this name already exists.',
   _invalidWebhookSubscription: 'Give the channel a name, pick its app (Slack, Discord or Microsoft Teams), paste its public https:// incoming webhook URL, and pick at least one thing to post about.',

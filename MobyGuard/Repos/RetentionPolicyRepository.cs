@@ -54,7 +54,8 @@ public class RetentionPolicyRepository(
 
     public async Task<Result<RetentionPolicyDto>> Add(SaveRetentionPolicyDto dto)
     {
-        var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
+        var validationError = ValidateDto(
+            dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected, out var normalizedCounted, out var normalizedUncounted);
         if (validationError is not null)
         {
             return Result<RetentionPolicyDto>.Failure(RepositoryStatus.BadRequest, validationError);
@@ -70,6 +71,8 @@ public class RetentionPolicyRepository(
             Name = normalizedName,
             RepositoryPattern = normalizedPattern,
             KeepLastCount = dto.KeepLastCount,
+            CountedTagPatterns = normalizedCounted,
+            UncountedTagPatterns = normalizedUncounted,
             MaxAgeDays = dto.MaxAgeDays,
             ProtectedTagPatterns = normalizedProtected,
             IsEnabled = dto.IsEnabled,
@@ -100,7 +103,8 @@ public class RetentionPolicyRepository(
             return Result.Failure(RepositoryStatus.NotFound, ResponseMessages.RetentionPolicyNotFound);
         }
 
-        var validationError = ValidateDto(dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected);
+        var validationError = ValidateDto(
+            dto, out var normalizedName, out var normalizedPattern, out var normalizedProtected, out var normalizedCounted, out var normalizedUncounted);
         if (validationError is not null)
         {
             return Result.Failure(RepositoryStatus.BadRequest, validationError);
@@ -115,6 +119,8 @@ public class RetentionPolicyRepository(
             ("name", entity.Name, normalizedName),
             ("pattern", entity.RepositoryPattern, normalizedPattern),
             ("keepLast", entity.KeepLastCount, dto.KeepLastCount),
+            ("countedTags", entity.CountedTagPatterns, normalizedCounted),
+            ("uncountedTags", entity.UncountedTagPatterns, normalizedUncounted),
             ("maxAgeDays", entity.MaxAgeDays, dto.MaxAgeDays),
             ("protected", entity.ProtectedTagPatterns, normalizedProtected),
             ("intervalHours", entity.RunIntervalHours, dto.RunIntervalHours),
@@ -129,6 +135,8 @@ public class RetentionPolicyRepository(
         entity.Name = normalizedName;
         entity.RepositoryPattern = normalizedPattern;
         entity.KeepLastCount = dto.KeepLastCount;
+        entity.CountedTagPatterns = normalizedCounted;
+        entity.UncountedTagPatterns = normalizedUncounted;
         entity.MaxAgeDays = dto.MaxAgeDays;
         entity.ProtectedTagPatterns = normalizedProtected;
         entity.IsEnabled = dto.IsEnabled;
@@ -319,7 +327,7 @@ public class RetentionPolicyRepository(
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var protectedPatterns = RetentionRules.ParseProtectedPatterns(policy.ProtectedTagPatterns);
+            var protectedPatterns = RetentionRules.ParseTagPatterns(policy.ProtectedTagPatterns);
             var executionResult = new RetentionExecutionResultDto
             {
                 PolicyId = policy.Id,
@@ -513,28 +521,52 @@ public class RetentionPolicyRepository(
         }
     }
 
-    private static string DescribePolicy(RetentionPolicy policy) => AuditService.Describe(
-        ("keepLast", policy.KeepLastCount),
-        ("maxAgeDays", policy.MaxAgeDays),
-        ("protected", policy.ProtectedTagPatterns),
-        ("intervalHours", policy.RunIntervalHours),
-        ("enabled", policy.IsEnabled));
+    private static string DescribePolicy(RetentionPolicy policy)
+    {
+        List<(string Field, object? Value)> fields = [("keepLast", policy.KeepLastCount)];
+
+        // Only a policy that counts some tags says which; the others read as they always have.
+        if (TagCounting.Of(policy).IsFiltered)
+        {
+            fields.Add(("countedTags", policy.CountedTagPatterns));
+            fields.Add(("uncountedTags", policy.UncountedTagPatterns));
+        }
+
+        fields.AddRange([
+            ("maxAgeDays", policy.MaxAgeDays),
+            ("protected", policy.ProtectedTagPatterns),
+            ("intervalHours", policy.RunIntervalHours),
+            ("enabled", policy.IsEnabled)]);
+
+        return AuditService.Describe([.. fields]);
+    }
 
     private static string? ValidateDto(
         SaveRetentionPolicyDto dto,
         out string normalizedName,
         out string normalizedPattern,
-        out string normalizedProtected)
+        out string normalizedProtected,
+        out string normalizedCounted,
+        out string normalizedUncounted)
     {
         normalizedName = dto.Name?.Trim() ?? string.Empty;
         normalizedPattern = string.Empty;
-        var protectedPatterns = RetentionRules.ParseProtectedPatterns(dto.ProtectedTagPatterns);
+        var protectedPatterns = RetentionRules.ParseTagPatterns(dto.ProtectedTagPatterns);
         normalizedProtected = string.Join(",", protectedPatterns);
+        var countedPatterns = RetentionRules.ParseTagPatterns(dto.CountedTagPatterns);
+        normalizedCounted = string.Join(",", countedPatterns);
+        var uncountedPatterns = RetentionRules.ParseTagPatterns(dto.UncountedTagPatterns);
+        normalizedUncounted = string.Join(",", uncountedPatterns);
 
         // A pattern that can never match a tag protects nothing, silently. Reject it instead.
-        if (protectedPatterns.Any(p => !ProtectedTagPatternRegex.IsMatch(p)))
+        if (protectedPatterns.Any(p => !TagPatternRegex.IsMatch(p)))
         {
             return ResponseMessages.InvalidProtectedTagPattern;
+        }
+
+        if (countedPatterns.Concat(uncountedPatterns).Any(p => !TagPatternRegex.IsMatch(p)))
+        {
+            return ResponseMessages.InvalidCountedTagPattern;
         }
 
         if (string.IsNullOrWhiteSpace(normalizedName))
@@ -564,6 +596,12 @@ public class RetentionPolicyRepository(
         if (hasMaxAge && dto.MaxAgeDays!.Value < 1)
         {
             return ResponseMessages.InvalidRetentionPolicyRule;
+        }
+
+        // Which tags count only changes what Keep Last keeps; without Keep Last it would quietly do nothing.
+        if (!hasKeepCount && (countedPatterns.Count > 0 || uncountedPatterns.Count > 0))
+        {
+            return ResponseMessages.TagCountingNeedsKeepLast;
         }
 
         if (dto.RunIntervalHours.HasValue && dto.RunIntervalHours.Value < 1)
@@ -645,7 +683,7 @@ public class RetentionPolicyRepository(
     }
 
     // OCI tag characters plus the * and ? wildcards, up to the 128-character tag limit.
-    private static readonly Regex ProtectedTagPatternRegex = new(@"^[A-Za-z0-9_.\-*?]{1,128}$", RegexOptions.Compiled);
+    private static readonly Regex TagPatternRegex = new(@"^[A-Za-z0-9_.\-*?]{1,128}$", RegexOptions.Compiled);
 
     private static RetentionPolicyDto MapToDto(RetentionPolicy p) => new()
     {
@@ -653,6 +691,8 @@ public class RetentionPolicyRepository(
         Name = p.Name,
         RepositoryPattern = p.RepositoryPattern,
         KeepLastCount = p.KeepLastCount,
+        CountedTagPatterns = p.CountedTagPatterns,
+        UncountedTagPatterns = p.UncountedTagPatterns,
         MaxAgeDays = p.MaxAgeDays,
         ProtectedTagPatterns = p.ProtectedTagPatterns,
         IsEnabled = p.IsEnabled,
@@ -670,6 +710,8 @@ public class RetentionPolicyRepository(
         Name = p.Name,
         RepositoryPattern = p.RepositoryPattern,
         KeepLastCount = p.KeepLastCount,
+        CountedTagPatterns = p.CountedTagPatterns,
+        UncountedTagPatterns = p.UncountedTagPatterns,
         MaxAgeDays = p.MaxAgeDays,
         ProtectedTagPatterns = p.ProtectedTagPatterns,
         IsEnabled = p.IsEnabled,

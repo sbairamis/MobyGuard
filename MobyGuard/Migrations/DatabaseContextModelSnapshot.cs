@@ -178,6 +178,11 @@ namespace MobyGuard.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CountedTagPatterns")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -217,6 +222,11 @@ namespace MobyGuard.Migrations
 
                     b.Property<int?>("RunIntervalHours")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("UncountedTagPatterns")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");

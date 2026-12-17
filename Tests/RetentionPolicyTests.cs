@@ -555,14 +555,90 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Equal(["1.2", "1.2.0", "1.3", "1.3.0", "v1.0.0"], remaining.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task TagCounting_KeepsTheNewestReleases_AndDeletesReleaseCandidatesAndOlderReleases()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        // Beside the default v1.0.0, built on 2026-11-14: two newer releases, and release candidates newer than both.
+        _factory.RegistryHandler.SetDemoTagManifest("v1.1.0", "sha256:d111111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(20));
+        _factory.RegistryHandler.SetDemoTagManifest("v1.2.0.rc.1", "sha256:d222222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(12));
+        _factory.RegistryHandler.SetDemoTagManifest("v1.2.0", "sha256:d333333333333333333333333333333333333333333333333333333333333333", DaysAgoIso(10));
+        _factory.RegistryHandler.SetDemoTagManifest("v1.3.0.rc.1", "sha256:d444444444444444444444444444444444444444444444444444444444444444", DaysAgoIso(3));
+        _factory.RegistryHandler.SetDemoTagManifest("v1.3.0.rc.2", "sha256:d555555555555555555555555555555555555555555555555555555555555555", DaysAgoIso(2));
+
+        var policy = await CreatePolicyAsync(adminClient, "Releases Only", keepLastCount: 2, countedTagPatterns: "v*", uncountedTagPatterns: "*.rc.*");
+        Assert.Equal(("v*", "*.rc.*"), (policy.CountedTagPatterns, policy.UncountedTagPatterns));
+
+        var preview = await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+        Assert.Equal(
+            ["v1.0.0", "v1.2.0.rc.1", "v1.3.0.rc.1", "v1.3.0.rc.2"],
+            preview.Items.Where(i => i.Action == "WouldDelete").Select(i => i.Tag).Order(StringComparer.Ordinal));
+        Assert.Contains(preview.Items, i => i.Tag == "v1.3.0.rc.2" && i.Reason == "Not counted toward the newest 2 (tag matches '*.rc.*')");
+        Assert.Contains(preview.Items, i => i.Tag == "v1.0.0" && i.Reason == "Beyond the newest 2 counted image(s)");
+        Assert.Contains(preview.Items, i => i.Tag == "v1.2.0" && i.Action == "Kept" && i.Reason == "Among the newest 2 counted image(s)");
+
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(4, report.DeletedDigestsCount);
+        Assert.Equal(["v1.1.0", "v1.2.0"], (await GetTagsAsync(adminClient)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task TagCounting_IsValidated_StoredNormalized_AndAudited()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        async Task<string?> RejectionOf(SaveRetentionPolicyDto dto)
+        {
+            var res = await adminClient.PostAsJsonAsync("/api/v1/RetentionPolicy", dto, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+            var problem = await res.Content.ReadFromJsonAsync<ProblemDetails>(cancellationToken: TestContext.Current.CancellationToken);
+            return problem?.Detail;
+        }
+
+        Assert.Equal(ResponseMessages.InvalidCountedTagPattern, await RejectionOf(
+            new SaveRetentionPolicyDto { Name = "Regex", RepositoryPattern = "team-a/*", KeepLastCount = 5, CountedTagPatterns = "^v[0-9]+" }));
+        Assert.Equal(ResponseMessages.InvalidCountedTagPattern, await RejectionOf(
+            new SaveRetentionPolicyDto { Name = "Slash", RepositoryPattern = "team-a/*", KeepLastCount = 5, UncountedTagPatterns = "rc/*" }));
+
+        // Only Keep the newest counts tags: next to Delete after alone the patterns would do nothing.
+        Assert.Equal(ResponseMessages.TagCountingNeedsKeepLast, await RejectionOf(
+            new SaveRetentionPolicyDto { Name = "Age Only", RepositoryPattern = "team-a/*", MaxAgeDays = 30, UncountedTagPatterns = "*.rc.*" }));
+
+        var plain = await CreatePolicyAsync(adminClient, "Plain", keepLastCount: 3);
+        Assert.Equal((string.Empty, string.Empty), (plain.CountedTagPatterns, plain.UncountedTagPatterns));
+
+        var policy = await CreatePolicyAsync(adminClient, "Counted Releases", keepLastCount: 5, countedTagPatterns: " v*  release-* ", uncountedTagPatterns: "*.rc.*;*-rc*");
+        Assert.Equal(("v*,release-*", "*.rc.*,*-rc*"), (policy.CountedTagPatterns, policy.UncountedTagPatterns));
+
+        var update = await adminClient.PutAsJsonAsync(
+            $"/api/v1/RetentionPolicy/{policy.Id}",
+            new SaveRetentionPolicyDto { Name = "Counted Releases", RepositoryPattern = "team-a/*", KeepLastCount = 5, CountedTagPatterns = "v*", ProtectedTagPatterns = "" },
+            TestContext.Current.CancellationToken);
+        update.EnsureSuccessStatusCode();
+        var updated = await adminClient.GetFromJsonAsync<RetentionPolicyDto>($"/api/v1/RetentionPolicy/{policy.Id}", TestContext.Current.CancellationToken);
+        Assert.Equal(("v*", string.Empty), (updated!.CountedTagPatterns, updated.UncountedTagPatterns));
+
+        var logs = await adminClient.GetFromJsonAsync<PagedResponse<List<AuditLog>>>(
+            "/api/v1/AuditLog?PageNumber=1&PageSize=20",
+            TestContext.Current.CancellationToken);
+        Assert.NotNull(logs);
+        var created = Assert.Single(logs.Data, l => l.Description == nameof(AuditLogEnums.Description.Retention_Policy_Created) && l.Target == "Counted Releases");
+        Assert.Contains("keepLast: 5; countedTags: v*,release-*; uncountedTags: *.rc.*,*-rc*; maxAgeDays: —", created.Details);
+        Assert.Contains(logs.Data, l => l.Description == nameof(AuditLogEnums.Description.Retention_Policy_Created)
+                                        && l.Target == "Plain" && !l.Details.Contains("countedTags"));
+        var changed = Assert.Single(logs.Data, l => l.Description == nameof(AuditLogEnums.Description.Retention_Policy_Updated));
+        Assert.Equal("countedTags: v*,release-* → v*; uncountedTags: *.rc.*,*-rc* → —", changed.Details);
+    }
+
     [Theory]
     [InlineData("latest prod*", new[] { "latest", "prod*" })]
     [InlineData("latest;v*\nrelease-?", new[] { "latest", "v*", "release-?" })]
     [InlineData(" , latest,,\tLATEST ", new[] { "latest" })]
     [InlineData("", new string[0])]
-    public void ParseProtectedPatterns_AcceptsCommasSemicolonsAndWhitespace(string raw, string[] expected)
+    public void ParseTagPatterns_AcceptsCommasSemicolonsAndWhitespace(string raw, string[] expected)
     {
-        Assert.Equal(expected, MobyGuard.Helpers.RetentionRules.ParseProtectedPatterns(raw));
+        Assert.Equal(expected, MobyGuard.Helpers.RetentionRules.ParseTagPatterns(raw));
     }
 
     [Fact]
@@ -810,7 +886,9 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         int? maxAgeDays = null,
         string protectedTagPatterns = "",
         string repositoryPattern = "team-a/*",
-        int? runIntervalHours = null)
+        int? runIntervalHours = null,
+        string countedTagPatterns = "",
+        string uncountedTagPatterns = "")
     {
         var res = await client.PostAsJsonAsync(
             "/api/v1/RetentionPolicy",
@@ -819,6 +897,8 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
                 Name = name,
                 RepositoryPattern = repositoryPattern,
                 KeepLastCount = keepLastCount,
+                CountedTagPatterns = countedTagPatterns,
+                UncountedTagPatterns = uncountedTagPatterns,
                 MaxAgeDays = maxAgeDays,
                 ProtectedTagPatterns = protectedTagPatterns,
                 RunIntervalHours = runIntervalHours,

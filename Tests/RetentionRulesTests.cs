@@ -95,6 +95,90 @@ public class RetentionRulesTests
     }
 
     [Fact]
+    public void Decide_WithATagFilter_GivesTheNewestPlacesOnlyToImagesWithACountedTag()
+    {
+        // Releases are v tags. A newer release candidate or branch build must not push a release out of the newest 2.
+        var policy = new RetentionPolicy { KeepLastCount = 2, CountedTagPatterns = "v*", UncountedTagPatterns = "*.rc.*" };
+        var images = Images(
+            [],
+            ("v1.3.0.rc.1", "sha256:a", Now.AddDays(-1)),
+            ("main", "sha256:b", Now.AddDays(-2)),
+            ("v1.2.0", "sha256:c", Now.AddDays(-5)),
+            ("v1.1.0.1", "sha256:d", Now.AddDays(-10)),
+            ("v1.1.0", "sha256:e", Now.AddDays(-20)));
+
+        var verdicts = RetentionRules.Decide(policy, images, Now);
+
+        Assert.Collection(
+            verdicts,
+            v => Assert.Equal((RetentionOutcome.Expired, "sha256:a", "Not counted toward the newest 2 (tag matches '*.rc.*')"), (v.Outcome, v.Image.Digest, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Expired, "sha256:b", "Not counted toward the newest 2 (no tag matches 'v*')"), (v.Outcome, v.Image.Digest, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Kept, "v1.2.0", "Among the newest 2 counted image(s)"), (v.Outcome, v.Tag, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Kept, "v1.1.0.1", "Among the newest 2 counted image(s)"), (v.Outcome, v.Tag, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Expired, "sha256:e", "Beyond the newest 2 counted image(s)"), (v.Outcome, v.Image.Digest, v.Reason)));
+    }
+
+    [Fact]
+    public void Decide_CountsAnImage_WhenAnyOfItsTagsCounts()
+    {
+        // v1.2.0 was released by tagging the second release candidate's image, so the two tags are one image.
+        var policy = new RetentionPolicy { KeepLastCount = 1, CountedTagPatterns = "v*", UncountedTagPatterns = "*.rc.*" };
+        var images = Images(
+            [],
+            ("v1.3.0.rc.1", "sha256:a", Now.AddDays(-1)),
+            ("v1.2.0.rc.2", "sha256:b", Now.AddDays(-5)),
+            ("v1.2.0", "sha256:b", Now.AddDays(-5)),
+            ("v1.1.0", "sha256:c", Now.AddDays(-9)));
+
+        var verdicts = RetentionRules.Decide(policy, images, Now);
+
+        Assert.Equal(["v1.2.0", "v1.2.0.rc.2"], verdicts.Where(v => v.Outcome == RetentionOutcome.Kept).Select(v => v.Tag));
+        Assert.Equal(["sha256:a", "sha256:c"], verdicts.Where(v => v.Outcome == RetentionOutcome.Expired).Select(v => v.Image.Digest));
+    }
+
+    [Fact]
+    public void Decide_WithATagFilterAndMaxAge_KeepsRecentImages_CountedOrNot()
+    {
+        var policy = new RetentionPolicy { KeepLastCount = 1, CountedTagPatterns = "v*", UncountedTagPatterns = "*.rc.*", MaxAgeDays = 7 };
+        var images = Images(
+            [],
+            ("v1.3.0.rc.2", "sha256:a", Now.AddDays(-2)),
+            ("v1.2.0", "sha256:b", Now.AddDays(-4)),
+            ("v1.1.0", "sha256:c", Now.AddDays(-6)),
+            ("v1.1.0.rc.1", "sha256:d", Now.AddDays(-30)),
+            ("v1.0.0", "sha256:e", Now.AddDays(-40)));
+
+        var verdicts = RetentionRules.Decide(policy, images, Now);
+
+        Assert.Collection(
+            verdicts,
+            v => Assert.Equal((RetentionOutcome.Kept, "v1.3.0.rc.2", "Not older than 7 day(s)"), (v.Outcome, v.Tag, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Kept, "v1.2.0", "Among the newest 1 counted image(s)"), (v.Outcome, v.Tag, v.Reason)),
+            v => Assert.Equal((RetentionOutcome.Kept, "v1.1.0", "Not older than 7 day(s)"), (v.Outcome, v.Tag, v.Reason)),
+            v => Assert.Equal(
+                (RetentionOutcome.Expired, "sha256:d", "Not counted toward the newest 1 (tag matches '*.rc.*') and older than 7 day(s)"),
+                (v.Outcome, v.Image.Digest, v.Reason)),
+            v => Assert.Equal(
+                (RetentionOutcome.Expired, "sha256:e", "Beyond the newest 1 counted image(s) and older than 7 day(s)"),
+                (v.Outcome, v.Image.Digest, v.Reason)));
+    }
+
+    [Theory]
+    [InlineData("v*", "*.rc.*", "v1.4.2", true)]
+    [InlineData("v*", "*.rc.*", "v1.4.2.1", true)]
+    [InlineData("v*", "*.rc.*", "v1.4.2.rc.1", false)]
+    [InlineData("v*", "*.rc.*", "V1.4.2", true)] // like protected tags, patterns ignore case
+    [InlineData("v*", "", "main", false)]
+    [InlineData("", "*.rc.*", "main", true)] // with only tags not to count, every other tag counts
+    [InlineData("v* release-*", "", "release-7", true)]
+    public void TagCounting_CountsATag_ThatMatchesACountedPatternAndNoUncountedOne(string counted, string uncounted, string tag, bool expected)
+    {
+        var counting = TagCounting.Of(new RetentionPolicy { CountedTagPatterns = counted, UncountedTagPatterns = uncounted });
+
+        Assert.Equal(expected, counting.Counts(tag));
+    }
+
+    [Fact]
     public void GroupIntoImages_TreatsTagsOfOneDigestAsOneImage_WithTagsInOrdinalOrder()
     {
         var images = Images([], ("b", "sha256:A", Now), ("a", "sha256:a", Now), ("c", "sha256:z", Now));
