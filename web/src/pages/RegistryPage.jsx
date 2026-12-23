@@ -6,6 +6,20 @@ import Digest from '../components/Digest'
 import Icon from '../components/Icon'
 import { useApiQuery } from '../hooks/useApiQuery'
 
+// Short names for the manifest formats a registry serves; the full media type stays in the label's tooltip.
+const MEDIA_TYPE_NAMES = {
+  'application/vnd.oci.image.index.v1+json': 'OCI index',
+  'application/vnd.oci.image.manifest.v1+json': 'OCI manifest',
+  'application/vnd.docker.distribution.manifest.list.v2+json': 'Docker manifest list',
+  'application/vnd.docker.distribution.manifest.v2+json': 'Docker manifest'
+}
+
+// A build date, or null for none or the 1970/1980 placeholder of reproducible builds.
+function buildDate(iso) {
+  const date = iso ? new Date(iso) : null
+  return date && !isNaN(date.getTime()) && date.getFullYear() > 1980 ? date : null
+}
+
 export default function RegistryPage({ user, notify }) {
   const isAdmin = user?.userType === 'Admin'
   const host = window.location.host || 'registry.yourcompany.com'
@@ -380,7 +394,11 @@ export default function RegistryPage({ user, notify }) {
                         ? `${manifest.platforms?.filter((p) => !p.isAttestation).length || 0} platforms`
                         : `${manifest.os || 'linux'}/${manifest.architecture || 'amd64'}`}
                     </span>
-                    {!manifest.isMultiArch && <span className="badge">{formatBytes(manifest.totalSizeBytes)}</span>}
+                    {manifest.mediaType && (
+                      <span className="badge" title={manifest.mediaType}>
+                        {MEDIA_TYPE_NAMES[manifest.mediaType] ?? manifest.mediaType}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -396,23 +414,43 @@ export default function RegistryPage({ user, notify }) {
                 <dl className="facts framed">
                   <div>
                     <dt>Created</dt>
-                    <dd>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Not recorded'}</dd>
+                    <dd>
+                      {buildDate(manifest.createdAt) ? (
+                        <>
+                          <time dateTime={manifest.createdAt} title={formatDate(manifest.createdAt)}>
+                            {buildDate(manifest.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}
+                          </time>
+                          <div className="muted small">{formatAge(manifest.createdAt)}</div>
+                        </>
+                      ) : (
+                        'Not recorded'
+                      )}
+                    </dd>
                   </div>
                   {tags.includes(manifest.reference) && (
                     <div title={TAG_PULL_COUNT_HINT}>
                       <dt>Pulls of this image</dt>
                       <dd>
                         {(shownPulls?.pullCount || 0).toLocaleString()}
-                        {shownPulls && <div className="muted small">Last {formatDate(shownPulls.lastPulledAt)}</div>}
+                        {shownPulls?.lastPulledAt && (
+                          <div className="muted small">
+                            <time dateTime={shownPulls.lastPulledAt} title={formatDate(shownPulls.lastPulledAt)}>
+                              last {formatAge(shownPulls.lastPulledAt)}
+                            </time>
+                          </div>
+                        )}
                       </dd>
                     </div>
                   )}
                   {manifest.layers?.length > 0 && (
                     <div>
-                      <dt>{shownPlatform ? `Layers of ${shownPlatform}` : 'Layers'}</dt>
+                      <dt>Size</dt>
                       <dd>
-                        {manifest.layers.length} {manifest.layers.length === 1 ? 'layer' : 'layers'}
-                        <div className="muted small">{formatBytes(manifest.totalSizeBytes)} compressed</div>
+                        {formatBytes(manifest.totalSizeBytes)}
+                        <div className="muted small">
+                          {manifest.layers.length} {manifest.layers.length === 1 ? 'layer' : 'layers'}
+                          {shownPlatform && `, ${shownPlatform}`}
+                        </div>
                       </dd>
                     </div>
                   )}
@@ -434,10 +472,6 @@ export default function RegistryPage({ user, notify }) {
                         </button>
                       )}
                     </dd>
-                  </div>
-                  <div className="wide">
-                    <dt>Media type</dt>
-                    <dd className="mono small">{manifest.mediaType}</dd>
                   </div>
                 </dl>
 
