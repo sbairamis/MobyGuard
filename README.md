@@ -51,44 +51,16 @@ sudo chown 10001:10001 certs/registry-auth.key
 sudo chmod 600 certs/registry-auth.key
 ```
 
-**2. Start MobyGuard.**
+**2. Start MobyGuard and the registry.** `compose.yml` runs MobyGuard next to a `registry:3` that trusts its tokens.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/sbairamis/MobyGuard/master/compose.yml
 curl -fsSL https://raw.githubusercontent.com/sbairamis/MobyGuard/master/.env.example -o .env
 
-docker network create registry-net
 docker compose up -d
 ```
 
-**3. Connect the registry.** Add these settings to its service and restart it. MobyGuard reaches the registry as
-`registry` on `registry-net`, and Docker clients reach MobyGuard at the realm, which [Deployment](docs/deployment.md)
-changes to your domain.
-
-```yaml
-services:
-  registry:
-    image: registry:3
-    environment:
-      REGISTRY_STORAGE_DELETE_ENABLED: "true"
-      REGISTRY_AUTH: token
-      REGISTRY_AUTH_TOKEN_REALM: http://localhost:8080/api/v1/Token
-      REGISTRY_AUTH_TOKEN_SERVICE: registry
-      REGISTRY_AUTH_TOKEN_ISSUER: mobyguard-token-issuer
-      REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /certs/registry-auth.crt
-    ports:
-      - "127.0.0.1:5000:5000"
-    volumes:
-      - /path/to/mobyguard/certs/registry-auth.crt:/certs/registry-auth.crt:ro
-    networks:
-      - registry-net
-
-networks:
-  registry-net:
-    external: true
-```
-
-**4. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log. Docker then signs
+**3. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log. Docker then signs
 in with the same account:
 
 ```bash
@@ -96,8 +68,8 @@ docker compose logs mobyguard
 docker login localhost:5000
 ```
 
-For production, continue with [Deployment](docs/deployment.md). It covers HTTPS and registry events, which pull counts,
-push notifications and the audit of pushes and pulls depend on.
+For production, continue with [Deployment](docs/deployment.md). It covers HTTPS, registry events (which pull counts,
+push notifications and the audit of pushes and pulls depend on) and using a registry you already run.
 
 ## Configuration
 
@@ -111,13 +83,16 @@ Settings are read from `.env`.
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain; `localhost` and `mobyguard` are always accepted. |
 | `CERTS_DIR` | `./certs` | Directory with the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
+| `REGISTRY_BIND_IP` | `127.0.0.1` | Host address on which the registry's port is published. |
+| `REGISTRY_PORT` | `5000` | Host port of the registry. |
+| `REGISTRY_TOKEN_REALM` | `http://localhost:8080/api/v1/Token` | Where Docker clients get their tokens. Set it to your domain in production. |
 | `REGISTRY_URL` | `http://registry:5000` | Address at which MobyGuard reaches the registry. |
 | `REGISTRY_WEBHOOK_SECRET` | empty | Shared secret for [registry events](docs/deployment.md#registry-events), which are refused while it is empty. |
 | `PASSWORD_PEPPER` | empty | Optional [password pepper](docs/operations.md#password-pepper). It cannot be changed once set. |
 
 ## Documentation
 
-- [Deployment](docs/deployment.md): reverse proxy and HTTPS, registry events, container settings
+- [Deployment](docs/deployment.md): reverse proxy and HTTPS, registry events, your own registry, container settings
 - [Operations](docs/operations.md): password pepper, sign-in lockouts, resetting the administrator's password, reclaiming
   storage
 - [Security policy](SECURITY.md): supported versions and how to report a vulnerability
