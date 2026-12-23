@@ -265,7 +265,7 @@ export default function RegistryPage({ user, notify }) {
                     }
                   }}
                 >
-                  <span className="item-name">{repo.name}</span>
+                  <span className="item-name" title={repo.name}>{repo.name}</span>
                   <span
                     className="pull-count"
                     aria-label={`${repo.pullCount} pulls`}
@@ -315,7 +315,7 @@ export default function RegistryPage({ user, notify }) {
                     }}
                   >
                     <div className="tag-text shrink">
-                      <span className="item-name">{tag}</span>
+                      <span className="item-name" title={tag}>{tag}</span>
                       {(sortedByDate || tagPulls[tag]) && (
                         <span className="tag-meta">
                           {sortedByDate &&
