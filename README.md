@@ -60,7 +60,8 @@ docker login localhost:5000
 ```
 
 For production, continue with [Deployment](docs/deployment.md): HTTPS takes two settings and
-`docker compose --profile https up -d`.
+`docker compose --profile https up -d`. A server that already runs a registry uses
+[`compose.mobyguard-only.yml`](docs/deployment.md#your-own-registry) instead.
 
 ## Configuration
 
@@ -79,7 +80,8 @@ Settings are read from `.env`.
 | `REGISTRY_PORT` | `5000` | Host port of the registry. |
 | `REGISTRY_TOKEN_REALM` | `http://localhost:8080/api/v1/Token` | Where Docker clients get their tokens. Set it to your domain in production. |
 | `REGISTRY_URL` | `http://registry:5000` | Address at which MobyGuard reaches the registry. |
-| `REGISTRY_WEBHOOK_SECRET` | required | Shared secret for [registry events](docs/deployment.md#registry-events). |
+| `REGISTRY_NETWORK` | `registry-net` | With [your own registry](docs/deployment.md#your-own-registry): the network it is on. |
+| `REGISTRY_WEBHOOK_SECRET` | required | Shared secret for [registry events](docs/deployment.md#registry-events); optional with `compose.mobyguard-only.yml`. |
 | `PASSWORD_PEPPER` | empty | Optional [password pepper](docs/operations.md#password-pepper). It cannot be changed once set. |
 
 ## Documentation

@@ -82,26 +82,22 @@ run `docker compose up -d`.
 
 ## Your own registry
 
-To keep a registry you already run, delete the `registry` service and its `registry-data` volume from `compose.yml`,
-and put MobyGuard on a network it shares with the registry:
+To keep a registry you already run, use `compose.mobyguard-only.yml` in place of `compose.yml`. It runs MobyGuard
+alone, without a registry or a reverse proxy, and joins the Docker network the registry is on:
 
-```yaml
-services:
-  mobyguard:
-    networks:
-      - default
-      - registry-net
-
-networks:
-  registry-net:
-    external: true
+```bash
+curl -fsSL https://raw.githubusercontent.com/sbairamis/MobyGuard/master/compose.mobyguard-only.yml -o compose.yml
 ```
 
-Set `REGISTRY_URL` in `.env` to the registry's address on that network, and give the registry the settings of the
-`registry` service in `compose.yml`: token authentication against MobyGuard's certificate, with the issuer
-`mobyguard-token-issuer` and the service `registry`, and deletes enabled. Copy the certificate out once MobyGuard has
-started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .` Events go in the registry's `config.yml`, with
-the same secret:
+In `.env`, set `REGISTRY_NETWORK` to that network (`registry-net` if empty) and `REGISTRY_URL` to the registry's
+address on it, such as `http://registry:5000`. MobyGuard does not start without the network.
+
+Give the registry the settings of the `registry` service in `compose.yml`: token authentication against MobyGuard's
+certificate, with the issuer `mobyguard-token-issuer` and the service `registry`, and deletes enabled. Copy the
+certificate out once MobyGuard has started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .`
+
+Registry events are optional here. To get pull counts, registry activity in the audit log and push notifications, set
+`REGISTRY_WEBHOOK_SECRET` in `.env` and add the same secret to the registry's `config.yml`:
 
 ```yaml
 notifications:
@@ -136,7 +132,8 @@ services:
       - ./certs:/certs:ro
 ```
 
-The key must be P-256 and readable by user 10001. MobyGuard does not start when only one of the two files exists.
+With `compose.mobyguard-only.yml`, leave out the `registry` part. The key must be P-256 and readable by user 10001.
+MobyGuard does not start when only one of the two files exists.
 
 ## Container settings
 
