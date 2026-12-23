@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
+import EmptyState from '../components/EmptyState'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
@@ -172,16 +173,18 @@ export default function WebhooksPage({ notify }) {
         </button>
       </div>
 
-      <FilterBar
-        fields={FILTER_FIELDS}
-        field={searchBy}
-        value={filterValue}
-        onChange={(field, value) => {
-          setSearchBy(field)
-          setFilterValue(value)
-        }}
-        onClear={() => setFilterValue('')}
-      />
+      {(loading || subscriptions.length > 0) && (
+        <FilterBar
+          fields={FILTER_FIELDS}
+          field={searchBy}
+          value={filterValue}
+          onChange={(field, value) => {
+            setSearchBy(field)
+            setFilterValue(value)
+          }}
+          onClear={() => setFilterValue('')}
+        />
+      )}
 
       <div className="card tight">
         <div className="table-wrap stackable">
@@ -206,9 +209,24 @@ export default function WebhooksPage({ notify }) {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty">
-                    {subscriptions.length
-                      ? 'No channel matches this search.'
-                      : 'No channels yet. Add one to hear about pushes and deletes where your team already talks.'}
+                    {subscriptions.length ? (
+                      <EmptyState
+                        title="No channel matches this search"
+                        action={<button type="button" onClick={() => setFilterValue('')}>Clear search</button>}
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No channels yet"
+                        action={
+                          <button type="button" className="primary" onClick={openCreateModal}>
+                            <Icon name="plus" size={15} />
+                            Add channel
+                          </button>
+                        }
+                      >
+                        Add one to hear about pushes and deletes where your team already talks.
+                      </EmptyState>
+                    )}
                   </td>
                 </tr>
               ) : (

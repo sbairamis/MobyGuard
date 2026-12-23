@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
+import EmptyState from '../components/EmptyState'
 import FilterBar from '../components/FilterBar'
 import Digest from '../components/Digest'
 import Icon from '../components/Icon'
@@ -282,16 +283,18 @@ export default function RetentionPoliciesPage({ notify }) {
         </button>
       </div>
 
-      <FilterBar
-        fields={FILTER_FIELDS}
-        field={searchBy}
-        value={filterValue}
-        onChange={(field, value) => {
-          setSearchBy(field)
-          setFilterValue(value)
-        }}
-        onClear={() => setFilterValue('')}
-      />
+      {(loading || policies.length > 0) && (
+        <FilterBar
+          fields={FILTER_FIELDS}
+          field={searchBy}
+          value={filterValue}
+          onChange={(field, value) => {
+            setSearchBy(field)
+            setFilterValue(value)
+          }}
+          onClear={() => setFilterValue('')}
+        />
+      )}
 
       <div className="card tight">
         <div className="table-wrap stackable wide">
@@ -316,9 +319,24 @@ export default function RetentionPoliciesPage({ notify }) {
               ) : filteredPolicies.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty">
-                    {policies.length
-                      ? 'No policy matches this search.'
-                      : 'No policies yet. Without one, images stay in the registry until someone deletes them.'}
+                    {policies.length ? (
+                      <EmptyState
+                        title="No policy matches this search"
+                        action={<button type="button" onClick={() => setFilterValue('')}>Clear search</button>}
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No retention policies yet"
+                        action={
+                          <button type="button" className="primary" onClick={openCreateModal}>
+                            <Icon name="plus" size={15} />
+                            New policy
+                          </button>
+                        }
+                      >
+                        Without one, images stay in the registry until someone deletes them.
+                      </EmptyState>
+                    )}
                   </td>
                 </tr>
               ) : (
