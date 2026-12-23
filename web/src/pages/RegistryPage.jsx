@@ -136,7 +136,7 @@ export default function RegistryPage({ user, notify }) {
   const shownPulls = tagPulls[manifest?.reference]
 
   return (
-    <div className="page">
+    <div className="page fill">
       <div className="page-head">
         <div>
           <h1>Images</h1>
