@@ -100,8 +100,8 @@ export default function RepositoryPatternField({ value, onChange, repositories =
       <span className="field-hint" id={hintId}>
         {repositories.length > 0 ? (
           <>
-            Type to search the list below. Press Enter or type a comma to add what you typed: a name,{' '}
-            <code>namespace/*</code> for a whole namespace, or <code>*</code> for every repository.
+            Type to search the list below; Enter or a comma adds what you typed. <code>namespace/*</code> covers a
+            namespace, <code>*</code> every repository.
           </>
         ) : (
           <>

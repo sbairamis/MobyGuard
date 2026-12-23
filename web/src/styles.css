@@ -442,7 +442,26 @@ td code { overflow-wrap: anywhere; }
 .modal:focus { outline: none; }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .modal-head h2 { margin: 0; font-size: 18px; line-height: 1.3; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* The buttons stay in view at the bottom of a long dialog; the content scrolls under them. */
+.modal-foot {
+  display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;
+  position: sticky; bottom: -22px; z-index: 1;
+  margin-inline: -24px; margin-bottom: -22px; padding: 12px 24px 22px;
+  background: var(--panel); border-top: 1px solid var(--border);
+}
+
+/* A folded section of a form: a summary line that opens the rarely needed fields or the longer explanation. */
+.disclosure { border: 1px solid var(--border); border-radius: var(--r-sm); }
+.disclosure > summary {
+  cursor: pointer; padding: 9px 12px; font-size: 13.5px; font-weight: 600; color: var(--text);
+  border-radius: var(--r-sm);
+}
+.disclosure > summary:hover { background: var(--hover); }
+.disclosure[open] > summary { border-bottom: 1px solid var(--border); border-radius: var(--r-sm) var(--r-sm) 0 0; }
+.disclosure-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.disclosure-list { margin: 0; padding-left: 30px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.align-end { align-self: end; min-height: var(--h); flex-wrap: nowrap; }
+.align-end > span { min-width: 0; }
 .modal-text { margin: 0; color: var(--muted); }
 
 .segmented {

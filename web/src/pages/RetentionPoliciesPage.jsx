@@ -77,13 +77,14 @@ export default function RetentionPoliciesPage({ notify }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingPolicy, setEditingPolicy] = useState(null)
 
-  const ageHintId = useId()
   const countingHintId = useId()
   const [name, setName] = useState('')
   const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [keepLastCount, setKeepLastCount] = useState('10')
   const [countedTagPatterns, setCountedTagPatterns] = useState('')
   const [uncountedTagPatterns, setUncountedTagPatterns] = useState('')
+  // The tag counting fields start folded away, and open for a policy that uses them.
+  const [countingOpen, setCountingOpen] = useState(false)
   const [maxAgeDays, setMaxAgeDays] = useState('')
   const [protectedTagPatterns, setProtectedTagPatterns] = useState('latest,prod*,v*')
   const [runIntervalHours, setRunIntervalHours] = useState('24')
@@ -168,6 +169,7 @@ export default function RetentionPoliciesPage({ notify }) {
     setKeepLastCount('10')
     setCountedTagPatterns('')
     setUncountedTagPatterns('')
+    setCountingOpen(false)
     setMaxAgeDays('')
     setProtectedTagPatterns('latest,prod*,v*')
     setRunIntervalHours('24')
@@ -182,6 +184,7 @@ export default function RetentionPoliciesPage({ notify }) {
     setKeepLastCount(policy.keepLastCount != null ? String(policy.keepLastCount) : '')
     setCountedTagPatterns(policy.countedTagPatterns || '')
     setUncountedTagPatterns(policy.uncountedTagPatterns || '')
+    setCountingOpen(Boolean(policy.countedTagPatterns || policy.uncountedTagPatterns))
     setMaxAgeDays(policy.maxAgeDays != null ? String(policy.maxAgeDays) : '')
     setProtectedTagPatterns(policy.protectedTagPatterns || '')
     setRunIntervalHours(policy.runIntervalHours != null ? String(policy.runIntervalHours) : '')
@@ -452,11 +455,7 @@ export default function RetentionPoliciesPage({ notify }) {
           />
 
           <div className="form-grid-2">
-            <Field
-              label="Keep the newest"
-              optional
-              hint="Images to keep in each repository. An image counts once however many tags it has; protected images do not use up a place."
-            >
+            <Field label="Keep the newest" optional hint="Images to keep in each repository.">
               <input
                 type="number"
                 min={1}
@@ -466,12 +465,7 @@ export default function RetentionPoliciesPage({ notify }) {
               />
             </Field>
 
-            <Field
-              label="Delete after (days)"
-              optional
-              hint="Images older than this are deleted, except the newest ones kept above and protected ones."
-              describedBy={ageHintId}
-            >
+            <Field label="Delete after (days)" optional hint="Older images are deleted, except the newest kept.">
               <input
                 type="number"
                 min={1}
@@ -481,51 +475,8 @@ export default function RetentionPoliciesPage({ notify }) {
               />
             </Field>
           </div>
-          <span className="field-hint" id={ageHintId}>
-            Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
-            written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
-          </span>
 
-          <div className="form-grid-2">
-            <Field label="Count only tags matching" optional describedBy={countingHintId}>
-              <input
-                type="text"
-                spellCheck={false}
-                disabled={keepLastCount === ''}
-                value={countedTagPatterns}
-                onChange={(e) => setCountedTagPatterns(e.target.value)}
-                placeholder="e.g. v*"
-              />
-            </Field>
-
-            <Field label="Don't count tags matching" optional describedBy={countingHintId}>
-              <input
-                type="text"
-                spellCheck={false}
-                disabled={keepLastCount === ''}
-                value={uncountedTagPatterns}
-                onChange={(e) => setUncountedTagPatterns(e.target.value)}
-                placeholder="e.g. *.rc.*"
-              />
-            </Field>
-          </div>
-          <span className="field-hint" id={countingHintId}>
-            {keepLastCount === ''
-              ? 'Set Keep the newest to choose which tags it counts.'
-              : 'Only images with a counted tag take one of the newest places. The others are deleted, unless they ' +
-                'are protected or, with Delete after, still recent. Leave both empty to count every image. Patterns ' +
-                'work as in Protected tags.'}
-          </span>
-
-          <Field
-            label="Protected tags"
-            hint={
-              <>
-                Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
-                spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
-              </>
-            }
-          >
+          <Field label="Protected tags" hint="Never deleted. Separate patterns with commas; * and ? are wildcards.">
             <input
               type="text"
               spellCheck={false}
@@ -535,27 +486,82 @@ export default function RetentionPoliciesPage({ notify }) {
             />
           </Field>
 
-          <Field label="Runs">
-            <select
-              value={runIntervalHours}
-              onChange={(e) => setRunIntervalHours(e.target.value)}
-            >
-              <option value="">By hand only</option>
-              <option value="1">Every hour</option>
-              <option value="24">Every day</option>
-              <option value="168">Every week</option>
-              <option value="720">Every 30 days</option>
-            </select>
-          </Field>
+          <div className="form-grid-2">
+            <Field label="Runs">
+              <select
+                value={runIntervalHours}
+                onChange={(e) => setRunIntervalHours(e.target.value)}
+              >
+                <option value="">By hand only</option>
+                <option value="1">Every hour</option>
+                <option value="24">Every day</option>
+                <option value="168">Every week</option>
+                <option value="720">Every 30 days</option>
+              </select>
+            </Field>
 
-          <label className="row check-toggle">
-            <input
-              type="checkbox"
-              checked={isEnabled}
-              onChange={(e) => setIsEnabled(e.target.checked)}
-            />
-            <span>Enabled: runs on its schedule</span>
-          </label>
+            <label className="row check-toggle align-end">
+              <input
+                type="checkbox"
+                checked={isEnabled}
+                onChange={(e) => setIsEnabled(e.target.checked)}
+              />
+              <span>Enabled: runs on its schedule</span>
+            </label>
+          </div>
+
+          <details className="disclosure" open={countingOpen} onToggle={(e) => setCountingOpen(e.currentTarget.open)}>
+            <summary>Advanced: which tags count toward Keep the newest</summary>
+            <div className="disclosure-body">
+              <div className="form-grid-2">
+                <Field label="Count only tags matching" optional describedBy={countingHintId}>
+                  <input
+                    type="text"
+                    spellCheck={false}
+                    disabled={keepLastCount === ''}
+                    value={countedTagPatterns}
+                    onChange={(e) => setCountedTagPatterns(e.target.value)}
+                    placeholder="e.g. v*"
+                  />
+                </Field>
+
+                <Field label="Don't count tags matching" optional describedBy={countingHintId}>
+                  <input
+                    type="text"
+                    spellCheck={false}
+                    disabled={keepLastCount === ''}
+                    value={uncountedTagPatterns}
+                    onChange={(e) => setUncountedTagPatterns(e.target.value)}
+                    placeholder="e.g. *.rc.*"
+                  />
+                </Field>
+              </div>
+              <span className="field-hint" id={countingHintId}>
+                {keepLastCount === ''
+                  ? 'Set Keep the newest to choose which tags it counts.'
+                  : 'Only images with a counted tag take one of the newest places. The others are deleted, unless ' +
+                    'they are protected or, with Delete after, still recent. Leave both empty to count every image.'}
+              </span>
+            </div>
+          </details>
+
+          <details className="disclosure">
+            <summary>How retention decides</summary>
+            <ul className="disclosure-body disclosure-list">
+              <li>
+                Keep the newest counts images, not tags: an image counts once however many tags it has, and protected
+                images do not use up a place.
+              </li>
+              <li>
+                Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
+                written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
+              </li>
+              <li>
+                Tag patterns are separated by commas or spaces. <code>*</code> matches any run of characters and{' '}
+                <code>?</code> exactly one, ignoring case.
+              </li>
+            </ul>
+          </details>
 
           <div className="modal-foot">
             <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
