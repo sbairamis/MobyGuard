@@ -800,7 +800,7 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.Forbidden, ResponseMessages.RegistryRepositoryAccessDenied);
             }
 
-            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress);
+            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress, notify: true);
         }
         catch (HttpRequestException ex)
         {
@@ -815,7 +815,8 @@ public partial class RegistryRepository(
 
     /// <summary>
     /// Deletes an image by digest on behalf of retention, attributed to <paramref name="actor"/>: the admin who
-    /// started the run, or "system" for scheduled runs. Callers are authorised already.
+    /// started the run, or "system" for scheduled runs. Callers are authorised already. No notification is sent for
+    /// the image: the run sends one summary for all of them.
     /// </summary>
     internal async Task<Result> DeleteManifestForRetentionAsync(string repository, string digest, AuditActor actor, IPAddress? clientAddress)
     {
@@ -827,7 +828,7 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
             }
 
-            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress);
+            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress, notify: false);
         }
         catch (HttpRequestException ex)
         {
@@ -849,7 +850,7 @@ public partial class RegistryRepository(
         }
     }
 
-    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress)
+    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress, bool notify)
     {
         using var client = CreateRegistryClient([
             new RegistryAccessEntryDto
@@ -909,7 +910,10 @@ public partial class RegistryRepository(
 
         await context.SaveChangesAsync();
 
-        webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
+        if (notify)
+        {
+            webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
+        }
 
         return Result.Success();
     }

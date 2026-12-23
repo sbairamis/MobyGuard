@@ -24,6 +24,10 @@ public class RetentionPolicyRepository(
     TimeProvider timeProvider)
 {
     private const string ActionError = "Error";
+    private const string ActionDeleted = "Deleted";
+
+    /// <summary>Most repositories a retention notification names; it counts the others.</summary>
+    internal const int NotifiedRepositoriesLimit = 10;
 
     public async Task<Result<List<RetentionPolicyDto>>> GetAll()
     {
@@ -389,11 +393,10 @@ public class RetentionPolicyRepository(
 
                 await context.SaveChangesAsync();
 
-                webhookQueue.Enqueue(
-                    "retention",
-                    actor.Username,
-                    policy.RepositoryPattern,
-                    $"policy '{policy.Name}' deleted {executionResult.DeletedTagsCount} tag(s)");
+                if (DescribeRunForNotification(executionResult) is { } summary)
+                {
+                    webhookQueue.Enqueue("retention", actor.Username, policy.RepositoryPattern, summary);
+                }
             }
 
             return Result<RetentionExecutionResultDto>.Success(executionResult);
@@ -513,12 +516,59 @@ public class RetentionPolicyRepository(
                     foreach (var (tag, _) in image.Tags)
                     {
                         executionResult.DeletedTagsCount++;
-                        Report(image, tag, executionResult.DryRun ? "WouldDelete" : "Deleted", verdict.Reason);
+                        Report(image, tag, executionResult.DryRun ? "WouldDelete" : ActionDeleted, verdict.Reason);
                     }
 
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// The notification text for a live run: one message for the whole run, since the images it deletes are not
+    /// notified one by one. Null when the run deleted nothing and nothing went wrong, so that a scheduled policy does
+    /// not post "deleted 0 tags" every time it runs.
+    /// </summary>
+    internal static string? DescribeRunForNotification(RetentionExecutionResultDto result)
+    {
+        if (result.DeletedTagsCount == 0 && result.FailedDeletionsCount == 0 && result.SkippedRepositoriesCount == 0)
+        {
+            return null;
+        }
+
+        List<string> parts = [];
+        if (result.DeletedTagsCount > 0)
+        {
+            var byRepository = result.Items
+                .Where(i => i.Action == ActionDeleted)
+                .GroupBy(i => i.Repository, StringComparer.Ordinal)
+                .Select(g => (Repository: g.Key, Tags: g.Count()))
+                .OrderByDescending(r => r.Tags)
+                .ThenBy(r => r.Repository, StringComparer.Ordinal)
+                .ToList();
+
+            var named = string.Join(", ", byRepository.Take(NotifiedRepositoriesLimit).Select(r => $"{r.Repository} ({r.Tags})"));
+            var others = byRepository.Count > NotifiedRepositoriesLimit
+                ? $" and {byRepository.Count - NotifiedRepositoriesLimit} more"
+                : string.Empty;
+
+            parts.Add($"deleted {Count(result.DeletedTagsCount, "tag", "tags")} ({Count(result.DeletedDigestsCount, "image", "images")}) " +
+                      $"in {Count(byRepository.Count, "repository", "repositories")}: {named}{others}");
+        }
+
+        if (result.FailedDeletionsCount > 0)
+        {
+            parts.Add($"{Count(result.FailedDeletionsCount, "deletion", "deletions")} failed");
+        }
+
+        if (result.SkippedRepositoriesCount > 0)
+        {
+            parts.Add($"{Count(result.SkippedRepositoriesCount, "repository", "repositories")} skipped because the registry could not be read");
+        }
+
+        return $"policy '{result.PolicyName}': {string.Join("; ", parts)}";
+
+        static string Count(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
     }
 
     private static string DescribePolicy(RetentionPolicy policy)
