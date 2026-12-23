@@ -1,17 +1,23 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MobyGuard.Classes;
+using MobyGuard.Configuration;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.AuditLogDtos;
 using MobyGuard.Database.Models;
-using MobyGuard.Global;
 using MobyGuard.Pagination;
+using MobyGuard.Services;
 
 using static MobyGuard.Enumerators.AuditLogEnums;
 using static MobyGuard.Helpers.EnumsHelper;
 
 namespace MobyGuard.Repos;
 
-public class AuditLogRepository(DatabaseContext context, TimeProvider timeProvider)
+public class AuditLogRepository(
+    DatabaseContext context,
+    TimeProvider timeProvider,
+    IOptions<AuditLogOptions> options,
+    AuditService audit)
 {
     public Task<Result<AuditLogSearchFiltersDto>> GetSearchFilters()
     {
@@ -73,9 +79,36 @@ public class AuditLogRepository(DatabaseContext context, TimeProvider timeProvid
         };
     }
 
+    /// <summary>
+    /// The entries a search matches, newest first, for a CSV export. The export itself is recorded first, with the
+    /// search and the number of entries, so the copy shows in the log it was taken from.
+    /// </summary>
+    public async Task<IAsyncEnumerable<AuditLog>> ExportAsync(LogsSearchRequestDto logsSearchRequestDto, CancellationToken cancellationToken = default)
+    {
+        var query = GenerateWhereClause(logsSearchRequestDto);
+        var count = await query.CountAsync(cancellationToken);
+
+        var searched = logsSearchRequestDto.SearchBy != SearchBy.None;
+        audit.Record(
+            Description.Audit_Log_Exported,
+            details: AuditService.Describe(
+                ("search", searched ? logsSearchRequestDto.SearchBy.ToString() : "none"),
+                ("value", searched ? logsSearchRequestDto.ValueStr?.Trim() ?? string.Empty : string.Empty),
+                ("entries", count)));
+        await context.SaveChangesAsync(cancellationToken);
+
+        return query.OrderByDescending(auditLog => auditLog.Id).AsAsyncEnumerable();
+    }
+
     public async Task<int> PurgeExpiredLogsAsync(CancellationToken cancellationToken = default)
     {
-        var retentionCutoff = timeProvider.GetUtcNow().UtcDateTime.AddDays(-Variables.AuditLogRetentionDays);
+        var retentionDays = options.Value.RetentionDays;
+        if (retentionDays == 0)
+        {
+            return 0;
+        }
+
+        var retentionCutoff = timeProvider.GetUtcNow().UtcDateTime.AddDays(-retentionDays);
 
         return await context.AuditLogs
             .Where(log => log.CreatedAt < retentionCutoff)

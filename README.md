@@ -30,7 +30,8 @@ it takes 100–150 MiB of memory ([resource usage](docs/deployment.md#resource-u
 - **Retention.** Scheduled removal of old images by count or age, with protected tags, a choice of which tags count
   (for example releases but not release candidates) and a dry run.
 - **Notifications.** Push, delete and retention events in Slack, Discord or Microsoft Teams.
-- **Audit log.** Sign-ins, registry activity and administrative changes, kept for 90 days.
+- **Audit log.** Sign-ins, registry activity and administrative changes, kept for a year by default and exportable
+  as CSV.
 
 MobyGuard implements the registry's [token authentication](https://distribution.github.io/distribution/spec/auth/token/):
 it checks the account and signs a short-lived token, which the registry verifies. `docker login`, `push` and `pull` work
@@ -73,6 +74,7 @@ Settings are read from `.env`.
 | `DOMAIN` | empty | Name clients use, for [HTTPS through Caddy](docs/deployment.md#reverse-proxy-and-https). |
 | `ALLOWED_HOSTS` | `DOMAIN` | Accepted host names, separated by semicolons; `localhost` and `mobyguard` are always accepted. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
+| `AUDIT_LOG_RETENTION_DAYS` | `365` | Days an audit log entry is kept; `0` keeps every entry. |
 | `REGISTRY_BIND_IP` | `127.0.0.1` | Host address on which the registry's port is published. |
 | `REGISTRY_PORT` | `5000` | Host port of the registry. |
 | `REGISTRY_TOKEN_REALM` | `http://localhost:8080/api/v1/Token` | Where Docker clients get their tokens. Set it to your domain in production. |
@@ -85,7 +87,7 @@ Settings are read from `.env`.
 - [Deployment](docs/deployment.md): reverse proxy and HTTPS, registry events, your own registry, signing key, container
   settings, resource usage
 - [Operations](docs/operations.md): password pepper, sign-in lockouts, resetting the administrator's password, reclaiming
-  storage
+  storage, audit log
 - [Security policy](SECURITY.md): supported versions and how to report a vulnerability
 
 ## License
