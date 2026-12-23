@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, loadSession, saveSession } from './api'
 import Icon from './components/Icon'
 import AuthPage from './pages/AuthPage'
@@ -20,6 +20,8 @@ export default function App() {
   const [user, setUser] = useState(() => loadSession())
   const [route, setRoute] = useState(() => window.location.hash.slice(1) || '/')
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const menuButtonRef = useRef(null)
+  const sidebarRef = useRef(null)
   // Until the user picks a theme, follow the operating system's light or dark setting.
   const [theme, setTheme] = useState(
     () => localStorage.getItem('mobyguard_theme') || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
@@ -40,6 +42,32 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
+
+  // On phones the menu opens over the page: focus moves into it, Escape closes it and gives focus back to the menu
+  // button, and it closes when the window grows wide enough to show the sidebar.
+  useEffect(() => {
+    if (!sidebarOpen) return
+    sidebarRef.current?.querySelector('nav a')?.focus()
+    const wide = window.matchMedia('(min-width: 861px)')
+    const menuButton = menuButtonRef.current
+    let closedWithEscape = false
+    function onKeyDown(e) {
+      if (e.key !== 'Escape') return
+      closedWithEscape = true
+      setSidebarOpen(false)
+    }
+    function onResize() {
+      if (wide.matches) setSidebarOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    wide.addEventListener('change', onResize)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      wide.removeEventListener('change', onResize)
+      // Runs once the page is no longer inert, so the button can take focus.
+      if (closedWithEscape) menuButton?.focus()
+    }
+  }, [sidebarOpen])
 
   function chooseTheme(next) {
     localStorage.setItem('mobyguard_theme', next)
@@ -220,7 +248,7 @@ export default function App() {
         onClick={() => setSidebarOpen(false)}
       />
 
-      <aside className={sidebarOpen ? 'open' : ''}>
+      <aside ref={sidebarRef} className={sidebarOpen ? 'open' : ''}>
         <div className="brand">
           <div className="brand-logo">
             <img src="/logo.svg" alt="MobyGuard" />
@@ -274,7 +302,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main>
+      <main inert={sidebarOpen}>
         <div className="mobile-topbar">
           <div className="brand compact">
             <div className="brand-logo sm">
@@ -283,6 +311,7 @@ export default function App() {
             <b>MobyGuard</b>
           </div>
           <button
+            ref={menuButtonRef}
             type="button"
             className="ghost icon-btn sm"
             aria-label={sidebarOpen ? 'Close the menu' : 'Open the menu'}
