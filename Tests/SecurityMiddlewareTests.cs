@@ -19,6 +19,38 @@ public class SecurityMiddlewareTests : IClassFixture<CustomWebApplicationFactory
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
+    [Theory]
+    [InlineData("registry.example.com", HttpStatusCode.OK)]
+    [InlineData("localhost", HttpStatusCode.OK)]
+    [InlineData("mobyguard", HttpStatusCode.OK)]
+    [InlineData("MobyGuard", HttpStatusCode.OK)]
+    [InlineData("other.example.com", HttpStatusCode.BadRequest)]
+    public async Task HostFiltering_AlwaysAcceptsTheHealthCheckAndRegistryNames_BesideTheConfiguredDomain(string host, HttpStatusCode expected)
+    {
+        // A deployment that lists only its own domain, as docs/deployment.md now says to.
+        await using var factory = _factory.WithWebHostBuilder(builder => builder.UseSetting("AllowedHosts", "registry.example.com"));
+        var client = factory.CreateClient();
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1/health");
+        req.Headers.Host = host;
+        var res = await client.SendAsync(req, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, res.StatusCode);
+    }
+
+    [Fact]
+    public void HostFiltering_AddsTheInternalNamesOnce_AndLeavesAWildcardAlone()
+    {
+        Assert.Equal(
+            ["registry.example.com", "localhost", "mobyguard"],
+            MobyGuard.Configuration.HostFilteringSetup.WithInternalHosts(["registry.example.com"]));
+        Assert.Equal(
+            ["registry.example.com", "Localhost", "mobyguard"],
+            MobyGuard.Configuration.HostFilteringSetup.WithInternalHosts([" registry.example.com", "Localhost", "", "mobyguard"]));
+        Assert.Equal(["*"], MobyGuard.Configuration.HostFilteringSetup.WithInternalHosts(["*"]));
+        Assert.Equal(["example.com", "[::]"], MobyGuard.Configuration.HostFilteringSetup.WithInternalHosts(["example.com", "[::]"]));
+    }
+
     [Fact]
     public async Task Responses_IncludeHardenedSecurityHeaders_AndHstsOverHttps()
     {
