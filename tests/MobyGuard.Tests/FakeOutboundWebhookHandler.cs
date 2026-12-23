@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class FakeOutboundWebhookHandler : HttpMessageHandler
 {

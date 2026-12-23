@@ -15,7 +15,7 @@ using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Enumerators;
 using MobyGuard.Helpers;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class PasswordHashTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

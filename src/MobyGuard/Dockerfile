@@ -2,14 +2,14 @@
 
 FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS ui
 
-WORKDIR /web
+WORKDIR /src/web
 
-COPY web/package*.json ./
+COPY src/web/package*.json ./
 
 RUN --mount=type=cache,id=npm,target=/root/.npm \
     npm ci --no-audit --no-fund
 
-COPY web/ ./
+COPY src/web/ ./
 
 RUN npm run build
 
@@ -23,11 +23,12 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
 
 WORKDIR /src
 
-COPY MobyGuard/*.csproj ./MobyGuard/
+COPY Directory.Build.props ./
+COPY src/MobyGuard/*.csproj ./MobyGuard/
 
 RUN dotnet restore ./MobyGuard/MobyGuard.csproj -a "${TARGETARCH/amd64/x64}" --use-current-runtime
 
-COPY MobyGuard/ ./MobyGuard/
+COPY src/MobyGuard/ ./MobyGuard/
 
 RUN dotnet publish ./MobyGuard/MobyGuard.csproj \
       -c Release \
@@ -57,7 +58,7 @@ RUN adduser \
     && chown -R appuser:appuser /app
 
 COPY --from=build --chown=appuser:appuser /app/out .
-COPY --from=ui --chown=appuser:appuser /MobyGuard/wwwroot ./wwwroot
+COPY --from=ui --chown=appuser:appuser /src/MobyGuard/wwwroot ./wwwroot
 
 USER ${UID}
 

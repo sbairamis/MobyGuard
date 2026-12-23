@@ -2,7 +2,7 @@ using System.Net.Http;
 using MobyGuard.Helpers;
 using MobyGuard.Repos;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class RegistryPaginationTests
 {

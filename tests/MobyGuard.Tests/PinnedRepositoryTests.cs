@@ -11,7 +11,7 @@ using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Repos;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class PinnedRepositoryTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

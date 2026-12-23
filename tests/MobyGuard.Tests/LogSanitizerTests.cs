@@ -1,6 +1,6 @@
 using MobyGuard.Helpers;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class LogSanitizerTests
 {

@@ -8,7 +8,7 @@ using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Enumerators;
 using MobyGuard.Services;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class ResetAdminPasswordCommandTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

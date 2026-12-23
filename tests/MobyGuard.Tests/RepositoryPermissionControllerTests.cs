@@ -8,7 +8,7 @@ using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class RepositoryPermissionControllerTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

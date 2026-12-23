@@ -145,7 +145,7 @@ _TeamCity*
 # Coverlet is a free, cross platform Code Coverage Tool
 coverage*.json
 coverage*.xml
-!Tests/coverage.settings.xml
+!tests/MobyGuard.Tests/coverage.settings.xml
 coverage*.info
 
 # Visual Studio code coverage results
@@ -371,7 +371,7 @@ FodyWeavers.xsd
 appsettings.json
 **/certs/*.key
 **/certs/*.crt
-MobyGuard/wwwroot/
+src/MobyGuard/wwwroot/
 *.db
 *.db-shm
 *.db-wal
