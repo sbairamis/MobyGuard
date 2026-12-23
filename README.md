@@ -29,7 +29,7 @@ embedded SQLite database, for teams that have outgrown `htpasswd` but do not nee
 - **Retention.** Scheduled removal of old images by count or age, with protected tags, a choice of which tags count
   (for example releases but not release candidates) and a dry run.
 - **Notifications.** Push, delete and retention events in Slack, Discord or Microsoft Teams.
-- **Audit log.** Sign-ins, registry activity and administrative changes.
+- **Audit log.** Sign-ins, registry activity and administrative changes, kept for 90 days.
 
 MobyGuard implements the registry's [token authentication](https://distribution.github.io/distribution/spec/auth/token/):
 it checks the account and signs a short-lived token, which the registry verifies. `docker login`, `push` and `pull` work
@@ -61,8 +61,9 @@ docker network create registry-net
 docker compose up -d
 ```
 
-**3. Connect the registry.** Add these settings to its service and restart it. The realm is the address at which Docker
-clients reach MobyGuard.
+**3. Connect the registry.** Add these settings to its service and restart it. MobyGuard reaches the registry as
+`registry` on `registry-net`, and Docker clients reach MobyGuard at the realm, which [Deployment](docs/deployment.md)
+changes to your domain.
 
 ```yaml
 services:
@@ -71,12 +72,14 @@ services:
     environment:
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
       REGISTRY_AUTH: token
-      REGISTRY_AUTH_TOKEN_REALM: https://registry.example.com/api/v1/Token
+      REGISTRY_AUTH_TOKEN_REALM: http://localhost:8080/api/v1/Token
       REGISTRY_AUTH_TOKEN_SERVICE: registry
       REGISTRY_AUTH_TOKEN_ISSUER: mobyguard-token-issuer
       REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /certs/registry-auth.crt
+    ports:
+      - "127.0.0.1:5000:5000"
     volumes:
-      - ./certs/registry-auth.crt:/certs/registry-auth.crt:ro
+      - /path/to/mobyguard/certs/registry-auth.crt:/certs/registry-auth.crt:ro
     networks:
       - registry-net
 
@@ -85,10 +88,12 @@ networks:
     external: true
 ```
 
-**4. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log:
+**4. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log. Docker then signs
+in with the same account:
 
 ```bash
 docker compose logs mobyguard
+docker login localhost:5000
 ```
 
 For production, continue with [Deployment](docs/deployment.md). It covers HTTPS and registry events, which pull counts,
@@ -100,7 +105,7 @@ Settings are read from `.env`.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `API_VERSION` | `latest` | Image tag to run. |
+| `API_VERSION` | `latest` | Image tag to run. Pin a release in production. |
 | `API_BIND_IP` | `127.0.0.1` | Host address on which the port is published. |
 | `API_PORT` | `8080` | Host port. |
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain; `localhost` and `mobyguard` are always accepted. |

@@ -12,6 +12,8 @@ health check and the registry events use:
 ALLOWED_HOSTS=registry.example.com
 ```
 
+Then point the registry's `REGISTRY_AUTH_TOKEN_REALM` at the domain: `https://registry.example.com/api/v1/Token`.
+
 This Nginx configuration serves both on one domain. Requests under `/v2/` go to the registry, all others to MobyGuard.
 
 ```nginx
