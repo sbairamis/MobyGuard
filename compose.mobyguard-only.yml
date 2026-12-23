@@ -1,0 +1,46 @@
+services:
+  mobyguard:
+    image: ghcr.io/sbairamis/mobyguard:${API_VERSION:-latest}
+    restart: unless-stopped
+    container_name: mobyguard
+    ports:
+      - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8080}:8080"
+    volumes:
+      - signing-key:/app/keys
+      - certs:/app/certs
+      - sqlite-data:/app/data
+    environment:
+      RegistryTokenOptions__PrivateKeyPath: /app/keys/registry-auth.key
+      ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
+      RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:?Set REGISTRY_URL in .env to your registry's address on REGISTRY_NETWORK, for example http://registry:5000}
+      RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
+      PasswordOptions__Pepper: ${PASSWORD_PEPPER:-}
+      AuditLogOptions__RetentionDays: ${AUDIT_LOG_RETENTION_DAYS:-365}
+      AllowedHosts: ${ALLOWED_HOSTS:-${DOMAIN:-localhost}}
+    networks:
+      - default
+      - registry
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+
+networks:
+  registry:
+    name: ${REGISTRY_NETWORK:-registry-net}
+    external: true
+
+volumes:
+  signing-key:
+  certs:
+  sqlite-data:
