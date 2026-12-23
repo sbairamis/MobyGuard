@@ -37,30 +37,18 @@ unchanged, and image data never passes through MobyGuard.
 
 ## Quick start
 
-**1. Create a signing key.** MobyGuard signs tokens with the key, and the registry verifies them with the certificate.
+**1. Start MobyGuard and the registry.** `compose.yml` runs MobyGuard next to a `registry:3` that trusts its tokens.
+On first start MobyGuard creates the key it signs them with.
 
 ```bash
-mkdir -p mobyguard/certs && cd mobyguard
-
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -nodes \
-  -keyout certs/registry-auth.key -out certs/registry-auth.crt \
-  -days 3650 -subj "/CN=mobyguard-token-issuer"
-
-# The container runs as user 10001.
-sudo chown 10001:10001 certs/registry-auth.key
-sudo chmod 600 certs/registry-auth.key
-```
-
-**2. Start MobyGuard and the registry.** `compose.yml` runs MobyGuard next to a `registry:3` that trusts its tokens.
-
-```bash
+mkdir mobyguard && cd mobyguard
 curl -fsSLO https://raw.githubusercontent.com/sbairamis/MobyGuard/master/compose.yml
 curl -fsSL https://raw.githubusercontent.com/sbairamis/MobyGuard/master/.env.example -o .env
 
 docker compose up -d
 ```
 
-**3. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log. Docker then signs
+**2. Create the administrator.** Open `http://localhost:8080` and enter the setup token from the log. Docker then signs
 in with the same account:
 
 ```bash
@@ -81,7 +69,6 @@ Settings are read from `.env`.
 | `API_BIND_IP` | `127.0.0.1` | Host address on which the port is published. |
 | `API_PORT` | `8080` | Host port. |
 | `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain; `localhost` and `mobyguard` are always accepted. |
-| `CERTS_DIR` | `./certs` | Directory with the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_BIND_IP` | `127.0.0.1` | Host address on which the registry's port is published. |
 | `REGISTRY_PORT` | `5000` | Host port of the registry. |
