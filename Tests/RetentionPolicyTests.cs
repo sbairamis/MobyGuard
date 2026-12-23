@@ -911,6 +911,20 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         Assert.Contains("Retention Policy Executed", summary.Body);
         Assert.Contains("deleted 2 tags (2 images) in 1 repository: team-a/demo-app (2)", summary.Body);
 
+        // The scope field names the policy's patterns only; the summary is in the message text.
+        var texts = new List<string>();
+        void Collect(System.Text.Json.JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.Object: foreach (var p in e.EnumerateObject()) Collect(p.Value); break;
+                case System.Text.Json.JsonValueKind.Array: foreach (var i in e.EnumerateArray()) Collect(i); break;
+                case System.Text.Json.JsonValueKind.String: texts.Add(e.GetString()!); break;
+            }
+        }
+        Collect(System.Text.Json.JsonDocument.Parse(summary.Body).RootElement);
+        Assert.Contains("*Repository / Scope:*\n`team-a/*`", texts);
+
         // The same policy again finds nothing to delete, which is not worth a message.
         _factory.OutboundWebhookHandler.Reset();
         Assert.Equal(0, (await RunPolicyAsync(adminClient, policy.Id, dryRun: false)).DeletedTagsCount);
