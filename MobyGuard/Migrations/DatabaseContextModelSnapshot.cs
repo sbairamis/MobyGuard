@@ -86,6 +86,13 @@ namespace MobyGuard.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("EarlierImagesPullCount")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("LastPulledAt")
                         .HasColumnType("TEXT");
 

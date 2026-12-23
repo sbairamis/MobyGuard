@@ -26,16 +26,33 @@ public partial class RegistryEventRepository
     /// </list>
     /// A client is the actor, IP address and user agent. Clients sharing all three (machines behind one NAT, same
     /// account and tool) that pull the same repository within <see cref="PullSessionWindow"/> count once.
+    /// <para>A tag counts the pulls of the image it points to now. When a push moves it to another image, its count
+    /// starts again, and the earlier pulls stay only in the repository's total. Changes are stored in the order the
+    /// registry reported them, so pulls of the old image just before a push are not counted for the new one.</para>
     /// </summary>
     private sealed class PullCountBatch(IMemoryCache cache)
     {
         private readonly Dictionary<string, string> _pendingCacheEntries = new(StringComparer.Ordinal);
         private readonly HashSet<string> _pendingRemovals = new(StringComparer.Ordinal);
-        private readonly Dictionary<(string Repository, string Reference), (long Count, DateTime LastPulledAt)> _counts = new();
+        private readonly List<PullCountChange> _changes = [];
+        private readonly Dictionary<(string Repository, string Reference), PullCountChange> _lastChanges = new();
 
-        public bool HasCounts => _counts.Count > 0;
+        public bool HasCounts => _changes.Count > 0;
 
-        public IEnumerable<KeyValuePair<(string Repository, string Reference), (long Count, DateTime LastPulledAt)>> Counts => _counts;
+        public IReadOnlyList<PullCountChange> Changes => _changes;
+
+        /// <summary>A push of a tag: from now on the tag's pulls count for <paramref name="digest"/>.</summary>
+        public void ObservePush(string repository, string tag, string digest)
+        {
+            if (tag.Length == 0 || digest.Length == 0)
+            {
+                return;
+            }
+
+            var change = new PullCountChange(repository, tag, digest, IsTagMove: true);
+            _changes.Add(change);
+            _lastChanges[(repository, tag)] = change;
+        }
 
         public void Observe(string repository, string tag, string digest, string? method, string client, DateTime pulledAtUtc)
         {
@@ -80,9 +97,19 @@ public partial class RegistryEventRepository
             }
 
             _pendingCacheEntries[sessionKey] = reference;
-            _counts[(repository, reference)] = _counts.TryGetValue((repository, reference), out var current)
-                ? (current.Count + 1, pulledAtUtc > current.LastPulledAt ? pulledAtUtc : current.LastPulledAt)
-                : (1, pulledAtUtc);
+
+            if (!_lastChanges.TryGetValue((repository, reference), out var last) || last.IsTagMove || last.Digest != digest)
+            {
+                last = new PullCountChange(repository, reference, digest, IsTagMove: false);
+                _changes.Add(last);
+                _lastChanges[(repository, reference)] = last;
+            }
+
+            last.Count++;
+            if (pulledAtUtc > last.LastPulledAt)
+            {
+                last.LastPulledAt = pulledAtUtc;
+            }
         }
 
         private string? Lookup(string key)
@@ -105,16 +132,45 @@ public partial class RegistryEventRepository
         }
     }
 
-    /// <summary>Adds the batch's pulls in one statement per image, so concurrent batches cannot lose an increment.</summary>
+    /// <summary>Pulls of one image by one reference, or a push that moved a tag to <see cref="Digest"/>.</summary>
+    private sealed record PullCountChange(string Repository, string Reference, string Digest, bool IsTagMove)
+    {
+        public long Count { get; set; }
+        public DateTime LastPulledAt { get; set; }
+    }
+
+    /// <summary>
+    /// Stores the batch's changes in order, one statement each, so concurrent batches cannot lose an increment. A
+    /// count for another image than the stored one moves the stored count to the earlier images' total first. A
+    /// count without a digest (made before images were told apart) belongs to whichever image is counted next.
+    /// </summary>
     private async Task SavePullCountsAsync(PullCountBatch batch)
     {
-        foreach (var ((repository, reference), (count, lastPulledAt)) in batch.Counts)
+        foreach (var change in batch.Changes)
         {
+            if (change.IsTagMove)
+            {
+                await context.Database.ExecuteSqlAsync($"""
+                    UPDATE "ImagePullCounts" SET
+                        "EarlierImagesPullCount" = "EarlierImagesPullCount" + "PullCount",
+                        "PullCount" = 0,
+                        "Digest" = {change.Digest}
+                    WHERE "Repository" = {change.Repository} AND "Reference" = {change.Reference}
+                        AND "Digest" <> {change.Digest}
+                    """);
+                continue;
+            }
+
+            // In SQLite, every expression of an upsert's SET reads the row as it was before the update.
             await context.Database.ExecuteSqlAsync($"""
-                INSERT INTO "ImagePullCounts" ("Repository", "Reference", "PullCount", "LastPulledAt")
-                VALUES ({repository}, {reference}, {count}, {lastPulledAt})
+                INSERT INTO "ImagePullCounts" ("Repository", "Reference", "Digest", "PullCount", "EarlierImagesPullCount", "LastPulledAt")
+                VALUES ({change.Repository}, {change.Reference}, {change.Digest}, {change.Count}, 0, {change.LastPulledAt})
                 ON CONFLICT ("Repository", "Reference") DO UPDATE SET
-                    "PullCount" = "PullCount" + excluded."PullCount",
+                    "EarlierImagesPullCount" = "EarlierImagesPullCount"
+                        + CASE WHEN excluded."Digest" <> '' AND "Digest" NOT IN ('', excluded."Digest") THEN "PullCount" ELSE 0 END,
+                    "PullCount" = CASE WHEN excluded."Digest" <> '' AND "Digest" NOT IN ('', excluded."Digest")
+                        THEN excluded."PullCount" ELSE "PullCount" + excluded."PullCount" END,
+                    "Digest" = CASE WHEN excluded."Digest" <> '' THEN excluded."Digest" ELSE "Digest" END,
                     "LastPulledAt" = MAX("LastPulledAt", excluded."LastPulledAt")
                 """);
         }
