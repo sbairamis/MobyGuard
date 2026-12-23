@@ -66,24 +66,10 @@ address, and session cookies are not marked `Secure`. MobyGuard logs a warning.
 
 ## Registry events
 
-The registry can report every push, pull and delete to MobyGuard. Pull counts, push notifications and the audit of pushes
-and pulls depend on these events.
-
-1. Generate a secret with `openssl rand -hex 32` and set it as `REGISTRY_WEBHOOK_SECRET` in `.env`.
-2. Add the endpoint to the `registry` service's `environment` in `compose.yml`. Compose fills in the secret from `.env`:
-
-```yaml
-      REGISTRY_NOTIFICATIONS_ENDPOINTS: |
-        - name: mobyguard
-          url: http://mobyguard:8080/api/v1/Registry/events
-          headers:
-            X-Registry-Webhook-Secret: ["${REGISTRY_WEBHOOK_SECRET}"]
-          timeout: 2s
-          threshold: 3
-          backoff: 1s
-```
-
-3. Run `docker compose up -d`.
+The registry reports every push, pull and delete to MobyGuard. Pull counts, push notifications and the audit of pushes
+and pulls depend on these events. `compose.yml` sets them up, and `REGISTRY_WEBHOOK_SECRET` in `.env` proves to
+MobyGuard that they come from the registry: Compose does not start without it. To change the secret, set a new one and
+run `docker compose up -d`.
 
 ## Your own registry
 
@@ -105,8 +91,20 @@ networks:
 Set `REGISTRY_URL` in `.env` to the registry's address on that network, and give the registry the settings of the
 `registry` service in `compose.yml`: token authentication against MobyGuard's certificate, with the issuer
 `mobyguard-token-issuer` and the service `registry`, and deletes enabled. Copy the certificate out once MobyGuard has
-started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .` Events go in the registry's `config.yml`
-under `notifications.endpoints`, with the fields shown above.
+started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .` Events go in the registry's `config.yml`, with
+the same secret:
+
+```yaml
+notifications:
+  endpoints:
+    - name: mobyguard
+      url: http://mobyguard:8080/api/v1/Registry/events
+      headers:
+        X-Registry-Webhook-Secret: ["<REGISTRY_WEBHOOK_SECRET>"]
+      timeout: 2s
+      threshold: 3
+      backoff: 1s
+```
 
 ## Signing key
 
