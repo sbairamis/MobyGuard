@@ -433,11 +433,19 @@ td code { overflow-wrap: anywhere; }
 .list-item:hover { background: var(--hover); }
 .list-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .list-item.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-.list-item .item-name { font-family: var(--mono); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+/* One line per name, cut with "…" and shown whole on hover and in the image header, so rows keep one height. */
+.list-item .item-name {
+  font-family: var(--mono); font-size: 13.5px; font-weight: 600;
+  min-width: 0; white-space: nowrap; overflow: clip; text-overflow: ellipsis;
+  /* A click would place a text cursor in the name, and Chrome drops the "…" from a line holding one. */
+  user-select: none;
+}
+.list-item > .item-name { flex: 1 1 auto; }
+.list-item .pull-count, .list-item .item-actions { flex: none; }
 .list-item .item-actions { display: flex; gap: 2px; opacity: 0; }
 .list-item:hover .item-actions, .list-item.active .item-actions, .list-item:focus-within .item-actions { opacity: 1; }
 .pull-count { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim); white-space: nowrap; }
-.tag-text { display: flex; flex-direction: column; gap: 3px; }
+.tag-text { display: flex; flex-direction: column; gap: 3px; flex: 1 1 auto; }
 .tag-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 12.5px; color: var(--dim); }
 .list-item.active .tag-meta, .list-item.active .pull-count { color: var(--muted); }
 .list-note { margin: 0; padding: 9px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
