@@ -9,6 +9,7 @@ public class DatabaseContext(DbContextOptions<DatabaseContext> options) : DbCont
     public DbSet<AuditLog> AuditLogs { get; set; }
     public DbSet<ImagePullCount> ImagePullCounts { get; set; }
     public DbSet<KnownClient> KnownClients { get; set; }
+    public DbSet<PinnedRepository> PinnedRepositories { get; set; }
     public DbSet<RepositoryPermission> RepositoryPermissions { get; set; }
     public DbSet<RetentionPolicy> RetentionPolicies { get; set; }
     public DbSet<User> Users { get; set; }
@@ -69,6 +70,12 @@ public class DatabaseContext(DbContextOptions<DatabaseContext> options) : DbCont
         {
             entity.HasKey(c => new { c.UserId, c.Client });
             entity.HasIndex(c => c.LastSignInAt);
+        });
+
+        modelBuilder.Entity<PinnedRepository>(entity =>
+        {
+            // Repository names are lowercase in the registry, so an exact match is enough.
+            entity.HasKey(p => new { p.UserId, p.Repository });
         });
 
         modelBuilder.Entity<RetentionPolicy>(entity =>

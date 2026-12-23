@@ -7,6 +7,9 @@ public class RegistryRepositoryDto
     public bool CanPush { get; set; }
     public bool CanDelete { get; set; }
 
+    /// <summary>Whether the caller pinned the repository to the top of its list.</summary>
+    public bool IsPinned { get; set; }
+
     /// <summary>Pulls of every tag and digest of the repository, including tags since deleted.</summary>
     public long PullCount { get; set; }
     public DateTime? LastPulledAt { get; set; }
