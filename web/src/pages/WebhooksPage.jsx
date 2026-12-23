@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
 import EmptyState from '../components/EmptyState'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
@@ -267,7 +268,8 @@ export default function WebhooksPage({ notify }) {
                             title="Post a test message to this channel"
                             onClick={() => handleTest(sub)}
                           >
-                            {testingId === sub.id ? <span className="spin" /> : 'Send test'}
+                            {testingId === sub.id && <span className="spin" aria-hidden="true" />}
+                            Send test
                           </button>
                           <button className="ghost icon-btn sm" aria-label={`Edit ${sub.name}`} title="Edit" onClick={() => openEditModal(sub)}>
                             <Icon name="edit" size={14} />
@@ -293,8 +295,7 @@ export default function WebhooksPage({ notify }) {
           onSubmit={handleSave}
         >
           <div className="form-grid-2">
-            <label className="field">
-              Name
+            <Field label="Name">
               <input
                 type="text"
                 required
@@ -303,20 +304,25 @@ export default function WebhooksPage({ notify }) {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Team A deploys"
               />
-            </label>
+            </Field>
 
-            <label className="field">
-              App
+            <Field label="App">
               <select value={provider} onChange={(e) => setProvider(e.target.value)}>
                 <option value="Slack">Slack</option>
                 <option value="Discord">Discord</option>
                 <option value="Teams">Microsoft Teams</option>
               </select>
-            </label>
+            </Field>
           </div>
 
-          <label className="field">
-            Incoming webhook URL
+          <Field
+            label="Incoming webhook URL"
+            hint={
+              editingSub
+                ? 'Leave it empty to keep the current URL.'
+                : `Create it in ${provider === 'Teams' ? 'Microsoft Teams' : provider} for the channel to post to. Only public HTTPS addresses are accepted.`
+            }
+          >
             <input
               type="url"
               spellCheck={false}
@@ -333,12 +339,7 @@ export default function WebhooksPage({ notify }) {
                       : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
               }
             />
-            <span className="field-hint">
-              {editingSub
-                ? 'Leave it empty to keep the current URL.'
-                : `Create it in ${provider === 'Teams' ? 'Microsoft Teams' : provider} for the channel to post to. Only public HTTPS addresses are accepted.`}
-            </span>
-          </label>
+          </Field>
 
           <RepositoryPatternField
             value={repositoryPatterns}
@@ -346,8 +347,8 @@ export default function WebhooksPage({ notify }) {
             repositories={availableRepos}
           />
 
-          <div className="field">
-            Post about
+          <fieldset className="field">
+            <legend>Post about</legend>
             <div className="row check-group">
               <label className="row check-option">
                 <input
@@ -376,7 +377,7 @@ export default function WebhooksPage({ notify }) {
                 Retention runs
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <label className="row check-toggle">
             <input
@@ -392,7 +393,8 @@ export default function WebhooksPage({ notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingSub ? 'Save changes' : 'Add channel')}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {editingSub ? 'Save changes' : 'Add channel'}
             </button>
           </div>
         </Modal>

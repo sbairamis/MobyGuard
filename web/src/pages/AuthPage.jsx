@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import Field from '../components/Field'
 
 export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
   const [username, setUsername] = useState('')
@@ -49,10 +50,10 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
       <form className="auth-card" onSubmit={handleSubmit}>
         <div className="brand compact auth-brand">
           <div className="brand-logo lg">
-            <img src="/logo.svg" alt="MobyGuard" />
+            <img src="/logo.svg" alt="" />
           </div>
           <div className="brand-text">
-            <b>MobyGuard</b>
+            <h1 className="auth-title">MobyGuard</h1>
             <span>{setupRequired ? `First-time setup, step ${tokenVerified ? 2 : 1} of 2` : 'Docker registry access'}</span>
           </div>
         </div>
@@ -78,8 +79,7 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
         )}
 
         {setupRequired && !tokenVerified ? (
-          <label className="field">
-            Setup token
+          <Field label="Setup token" hint="MobyGuard prints it once, when it starts without any account.">
             <input
               type="password"
               required
@@ -89,12 +89,10 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
               value={setupToken}
               onChange={(e) => setSetupToken(e.target.value)}
             />
-            <span className="field-hint">MobyGuard prints it once, when it starts without any account.</span>
-          </label>
+          </Field>
         ) : (
           <>
-            <label className="field">
-              Username
+            <Field label="Username">
               <input
                 type="text"
                 required
@@ -105,10 +103,12 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
-            </label>
+            </Field>
 
-            <label className="field">
-              Password
+            <Field
+              label="Password"
+              hint={setupRequired && '8–64 characters with upper- and lowercase letters, a number and a symbol. No spaces.'}
+            >
               <input
                 type="password"
                 required
@@ -117,25 +117,13 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              {setupRequired && (
-                <span className="field-hint">
-                  8–64 characters with upper- and lowercase letters, a number and a symbol. No spaces.
-                </span>
-              )}
-            </label>
+            </Field>
           </>
         )}
 
         <button type="submit" className="primary auth-submit" disabled={loading}>
-          {loading ? (
-            <span className="spin" />
-          ) : setupRequired && !tokenVerified ? (
-            'Verify token'
-          ) : setupRequired ? (
-            'Create admin and sign in'
-          ) : (
-            'Sign in'
-          )}
+          {loading && <span className="spin" aria-hidden="true" />}
+          {setupRequired && !tokenVerified ? 'Verify token' : setupRequired ? 'Create admin and sign in' : 'Sign in'}
         </button>
       </form>
     </div>

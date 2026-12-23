@@ -183,7 +183,7 @@ export default function App() {
               <img src="/logo.svg" alt="" />
             </div>
             <div className="brand-text">
-              <b>MobyGuard did not answer</b>
+              <h1 className="auth-title">MobyGuard did not answer</h1>
             </div>
           </div>
           <p className="sub">It may be starting or restarting. Try again in a moment.</p>
@@ -251,7 +251,7 @@ export default function App() {
       <aside ref={sidebarRef} className={sidebarOpen ? 'open' : ''}>
         <div className="brand">
           <div className="brand-logo">
-            <img src="/logo.svg" alt="MobyGuard" />
+            <img src="/logo.svg" alt="" />
           </div>
           <div className="brand-text">
             <b>MobyGuard</b>
@@ -306,7 +306,7 @@ export default function App() {
         <div className="mobile-topbar">
           <div className="brand compact">
             <div className="brand-logo sm">
-              <img src="/logo.svg" alt="MobyGuard" />
+              <img src="/logo.svg" alt="" />
             </div>
             <b>MobyGuard</b>
           </div>

@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
 import EmptyState from '../components/EmptyState'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Digest from '../components/Digest'
 import Icon from '../components/Icon'
@@ -76,6 +77,8 @@ export default function RetentionPoliciesPage({ notify }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingPolicy, setEditingPolicy] = useState(null)
 
+  const ageHintId = useId()
+  const countingHintId = useId()
   const [name, setName] = useState('')
   const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [keepLastCount, setKeepLastCount] = useState('10')
@@ -431,8 +434,7 @@ export default function RetentionPoliciesPage({ notify }) {
           onClose={() => setModalOpen(false)}
           onSubmit={handleSavePolicy}
         >
-          <label className="field">
-            Name
+          <Field label="Name">
             <input
               type="text"
               required
@@ -441,7 +443,7 @@ export default function RetentionPoliciesPage({ notify }) {
               onChange={(e) => setName(e.target.value)}
               placeholder="CI builds cleanup"
             />
-          </label>
+          </Field>
 
           <RepositoryPatternField
             value={repositoryPatterns}
@@ -450,8 +452,11 @@ export default function RetentionPoliciesPage({ notify }) {
           />
 
           <div className="form-grid-2">
-            <label className="field">
-              <span>Keep the newest <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Keep the newest"
+              optional
+              hint="Images to keep in each repository. An image counts once however many tags it has; protected images do not use up a place."
+            >
               <input
                 type="number"
                 min={1}
@@ -459,14 +464,14 @@ export default function RetentionPoliciesPage({ notify }) {
                 onChange={(e) => setKeepLastCount(e.target.value)}
                 placeholder="10"
               />
-              <span className="field-hint">
-                Images to keep in each repository. An image counts once however many tags it has; protected
-                images do not use up a place.
-              </span>
-            </label>
+            </Field>
 
-            <label className="field">
-              <span>Delete after (days) <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Delete after (days)"
+              optional
+              hint="Images older than this are deleted, except the newest ones kept above and protected ones."
+              describedBy={ageHintId}
+            >
               <input
                 type="number"
                 min={1}
@@ -474,19 +479,15 @@ export default function RetentionPoliciesPage({ notify }) {
                 onChange={(e) => setMaxAgeDays(e.target.value)}
                 placeholder="30"
               />
-              <span className="field-hint">
-                Images older than this are deleted, except the newest ones kept above and protected ones.
-              </span>
-            </label>
+            </Field>
           </div>
-          <span className="field-hint">
+          <span className="field-hint" id={ageHintId}>
             Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
             written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
           </span>
 
           <div className="form-grid-2">
-            <label className="field">
-              <span>Count only tags matching <span className="field-optional">(optional)</span></span>
+            <Field label="Count only tags matching" optional describedBy={countingHintId}>
               <input
                 type="text"
                 spellCheck={false}
@@ -495,10 +496,9 @@ export default function RetentionPoliciesPage({ notify }) {
                 onChange={(e) => setCountedTagPatterns(e.target.value)}
                 placeholder="v*"
               />
-            </label>
+            </Field>
 
-            <label className="field">
-              <span>Don't count tags matching <span className="field-optional">(optional)</span></span>
+            <Field label="Don't count tags matching" optional describedBy={countingHintId}>
               <input
                 type="text"
                 spellCheck={false}
@@ -507,9 +507,9 @@ export default function RetentionPoliciesPage({ notify }) {
                 onChange={(e) => setUncountedTagPatterns(e.target.value)}
                 placeholder="*.rc.*"
               />
-            </label>
+            </Field>
           </div>
-          <span className="field-hint">
+          <span className="field-hint" id={countingHintId}>
             {keepLastCount === ''
               ? 'Set Keep the newest to choose which tags it counts.'
               : 'Only images with a counted tag take one of the newest places. The others are deleted, unless they ' +
@@ -517,8 +517,15 @@ export default function RetentionPoliciesPage({ notify }) {
                 'work as in Protected tags.'}
           </span>
 
-          <label className="field">
-            Protected tags
+          <Field
+            label="Protected tags"
+            hint={
+              <>
+                Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
+                spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
+              </>
+            }
+          >
             <input
               type="text"
               spellCheck={false}
@@ -526,14 +533,9 @@ export default function RetentionPoliciesPage({ notify }) {
               onChange={(e) => setProtectedTagPatterns(e.target.value)}
               placeholder="latest,prod*,v*"
             />
-            <span className="field-hint">
-              Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
-              spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
-            </span>
-          </label>
+          </Field>
 
-          <label className="field">
-            Runs
+          <Field label="Runs">
             <select
               value={runIntervalHours}
               onChange={(e) => setRunIntervalHours(e.target.value)}
@@ -544,7 +546,7 @@ export default function RetentionPoliciesPage({ notify }) {
               <option value="168">Every week</option>
               <option value="720">Every 30 days</option>
             </select>
-          </label>
+          </Field>
 
           <label className="row check-toggle">
             <input
@@ -560,7 +562,8 @@ export default function RetentionPoliciesPage({ notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingPolicy ? 'Save changes' : 'Create policy')}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {editingPolicy ? 'Save changes' : 'Create policy'}
             </button>
           </div>
         </Modal>

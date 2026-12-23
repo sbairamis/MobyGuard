@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
 import EmptyState from '../components/EmptyState'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Access from '../components/Access'
 import Icon from '../components/Icon'
@@ -328,12 +329,13 @@ export default function PermissionsPage({ user, notify }) {
         >
           {!editingRule ? (
             <>
-              <div className="field">
-                Applies to
+              <fieldset className="field">
+                <legend>Applies to</legend>
                 <div className="segmented">
                   <button
                     type="button"
                     className={targetMode === 'user' ? 'active' : ''}
+                    aria-pressed={targetMode === 'user'}
                     onClick={() => setTargetMode('user')}
                   >
                     One account
@@ -341,16 +343,16 @@ export default function PermissionsPage({ user, notify }) {
                   <button
                     type="button"
                     className={targetMode === 'wildcard' ? 'active' : ''}
+                    aria-pressed={targetMode === 'wildcard'}
                     onClick={() => setTargetMode('wildcard')}
                   >
                     Accounts matching a pattern
                   </button>
                 </div>
-              </div>
+              </fieldset>
 
               {targetMode === 'user' ? (
-                <label className="field">
-                  Account
+                <Field label="Account" hint="Admins are not listed: they can do everything without a policy.">
                   <select
                     required
                     value={formUserId}
@@ -363,11 +365,17 @@ export default function PermissionsPage({ user, notify }) {
                       </option>
                     ))}
                   </select>
-                  <span className="field-hint">Admins are not listed: they can do everything without a policy.</span>
-                </label>
+                </Field>
               ) : (
-                <label className="field">
-                  Username pattern
+                <Field
+                  label="Username pattern"
+                  hint={
+                    <>
+                      A prefix ending in <code>*</code>. Covers every matching account that is not an admin, including
+                      ones created later.
+                    </>
+                  }
+                >
                   <input
                     type="text"
                     required
@@ -376,23 +384,19 @@ export default function PermissionsPage({ user, notify }) {
                     onChange={(e) => setFormUsernamePattern(e.target.value)}
                     placeholder="rpi-*, lattepanda-*, or site01_*"
                   />
-                  <span className="field-hint">
-                    A prefix ending in <code>*</code>. Covers every matching account that is not an admin, including ones created later.
-                  </span>
-                </label>
+                </Field>
               )}
             </>
           ) : (
-            <div className="field">
-              {editingRule.isWildcardUser ? 'Username pattern' : 'Account'}
+            <Field label={editingRule.isWildcardUser ? 'Username pattern' : 'Account'}>
               <input type="text" value={editingRule.username} disabled />
-            </div>
+            </Field>
           )}
 
           <RepositoryPatternField value={formPatterns} onChange={setFormPatterns} repositories={availableRepos} />
 
-          <div className="field">
-            Allowed actions
+          <fieldset className="field">
+            <legend>Allowed actions</legend>
             <div className="row check-group">
               <label className="row check-option">
                 <input
@@ -421,14 +425,15 @@ export default function PermissionsPage({ user, notify }) {
                 Delete <span className="muted">remove images and tags</span>
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <div className="modal-foot">
             <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingRule ? 'Save changes' : 'Create policy')}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {editingRule ? 'Save changes' : 'Create policy'}
             </button>
           </div>
         </Modal>
