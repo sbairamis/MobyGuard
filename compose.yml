@@ -15,6 +15,7 @@ services:
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:?Set REGISTRY_WEBHOOK_SECRET in .env, for example to the output of openssl rand -hex 32}
       PasswordOptions__Pepper: ${PASSWORD_PEPPER:-}
+      AuditLogOptions__RetentionDays: ${AUDIT_LOG_RETENTION_DAYS:-365}
       AllowedHosts: ${ALLOWED_HOSTS:-${DOMAIN:-localhost}}
     read_only: true
     tmpfs:

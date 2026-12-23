@@ -77,6 +77,11 @@ export default function AuditLogsPage({ notify }) {
     params.set('ValueStr', searchValue)
   }
 
+  // The export takes the search the table shows, without its paging.
+  const exportParams = new URLSearchParams(params)
+  exportParams.delete('PageNumber')
+  exportParams.delete('PageSize')
+
   const logsQuery = useApiQuery(`/api/v1/AuditLog?${params}`, { onError: (err) => notify(err.message, 'err') })
   const page = logsQuery.data ?? logsQuery.previousData
   const logs = page?.data || []
@@ -89,10 +94,16 @@ export default function AuditLogsPage({ notify }) {
         <div>
           <h1>Audit log</h1>
         </div>
-        <button onClick={logsQuery.reload} disabled={loading}>
-          <Icon name="refresh" size={15} />
-          Refresh
-        </button>
+        <div className="head-actions">
+          <a className="btn" href={`/api/v1/AuditLog/export?${exportParams}`} download>
+            <Icon name="download" size={15} />
+            Export CSV
+          </a>
+          <button onClick={logsQuery.reload} disabled={loading}>
+            <Icon name="refresh" size={15} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <FilterBar
