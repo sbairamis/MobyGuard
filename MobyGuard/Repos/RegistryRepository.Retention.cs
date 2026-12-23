@@ -33,10 +33,61 @@ public partial class RegistryRepository
         public List<(string Tag, string Problem)> UnreadableTags { get; } = [];
     }
 
-    private sealed record ImageDetails(DateTime? CreatedAt, IReadOnlyCollection<string> References, string? Problem = null)
+    /// <summary>
+    /// What one image is: its build date and the images it consists of, for retention; and for the tag list its
+    /// compressed size (of the default platform, for a multi-platform image) and its platforms, such as
+    /// "linux/arm64/v8", attestations left out.
+    /// </summary>
+    private sealed record ImageDetails(
+        DateTime? CreatedAt,
+        IReadOnlyCollection<string> References,
+        string? Problem = null,
+        long SizeBytes = 0,
+        IReadOnlyList<string>? Platforms = null)
     {
         public static ImageDetails Unreadable(string problem) => new(null, [], problem);
     }
+
+    /// <summary>The compressed size of an image manifest's layers.</summary>
+    private static long LayersSize(JsonElement manifestRoot)
+    {
+        if (manifestRoot.ValueKind != JsonValueKind.Object
+            || !manifestRoot.TryGetProperty("layers", out var layers)
+            || layers.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        long size = 0;
+        foreach (var layer in layers.EnumerateArray())
+        {
+            if (layer.ValueKind == JsonValueKind.Object
+                && layer.TryGetProperty("size", out var layerSize)
+                && layerSize.TryGetInt64(out var bytes)
+                && bytes > 0)
+            {
+                size += bytes;
+            }
+        }
+
+        return size;
+    }
+
+    /// <summary>A single-platform image's platform, from its config, or null when the config names none.</summary>
+    private static string? ConfigPlatform(JsonElement config)
+    {
+        string Part(string name) => config.ValueKind == JsonValueKind.Object
+                                    && config.TryGetProperty(name, out var value)
+                                    && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty
+            : string.Empty;
+
+        var platform = new RegistryPlatformDto { Os = Part("os"), Architecture = Part("architecture"), Variant = Part("variant") };
+        return platform.Os.Length > 0 && platform.Architecture.Length > 0 ? PlatformName(platform) : null;
+    }
+
+    private static string PlatformName(RegistryPlatformDto platform)
+        => string.Join('/', new[] { platform.Os, platform.Architecture, platform.Variant }.Where(p => !string.IsNullOrEmpty(p)));
 
     /// <summary>
     /// Reads the digest, creation date and platform images of every tag in a repository for retention. Unlike GetTags/GetManifest
@@ -176,6 +227,8 @@ public partial class RegistryRepository
         {
             string? configDigest;
             IReadOnlyCollection<string> references = [];
+            long sizeBytes = 0;
+            IReadOnlyList<string> platformNames = [];
             using (var manifestDoc = ParseJsonOrNull(manifestBody))
             {
                 if (manifestDoc is null)
@@ -187,6 +240,7 @@ public partial class RegistryRepository
                 if (TryGetIndexEntries(root, out var entries))
                 {
                     var platforms = RegistryProtocol.ParsePlatforms(entries);
+                    platformNames = platforms.Where(p => !p.IsAttestation).Select(PlatformName).ToList();
                     (references, var problem) = await CollectReferencesAsync(client, repoName, platforms, cancellationToken);
                     if (problem is not null)
                     {
@@ -196,7 +250,7 @@ public partial class RegistryRepository
                     var platform = RegistryProtocol.SelectDefaultPlatform(platforms);
                     if (platform is null || string.IsNullOrWhiteSpace(platform.Digest))
                     {
-                        return new ImageDetails(null, references);
+                        return new ImageDetails(null, references, Platforms: platformNames);
                     }
 
                     using var platformRequest = new HttpRequestMessage(
@@ -212,16 +266,18 @@ public partial class RegistryRepository
 
                     using var platformDoc = ParseJsonOrNull(await platformResponse.Content.ReadAsByteArrayAsync(cancellationToken));
                     configDigest = platformDoc is null ? null : ConfigDigestOf(platformDoc.RootElement);
+                    sizeBytes = platformDoc is null ? 0 : LayersSize(platformDoc.RootElement);
                 }
                 else
                 {
                     configDigest = ConfigDigestOf(root);
+                    sizeBytes = LayersSize(root);
                 }
             }
 
             if (configDigest is null)
             {
-                return new ImageDetails(null, references);
+                return new ImageDetails(null, references, SizeBytes: sizeBytes, Platforms: platformNames);
             }
 
             using var configResponse = await RegistryProtocol.GetImageConfigAsync(client, repoName, configDigest, cancellationToken);
@@ -231,9 +287,16 @@ public partial class RegistryRepository
             }
 
             using var configDoc = ParseJsonOrNull(await configResponse.Content.ReadAsByteArrayAsync(cancellationToken));
+            if (platformNames.Count == 0 && configDoc is not null && ConfigPlatform(configDoc.RootElement) is { } own)
+            {
+                platformNames = [own];
+            }
+
             return new ImageDetails(
                 configDoc is not null && RegistryProtocol.TryParseCreated(configDoc.RootElement, out var createdAt) ? createdAt : null,
-                references);
+                references,
+                SizeBytes: sizeBytes,
+                Platforms: platformNames);
         }
         catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
         {
