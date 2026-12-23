@@ -31,6 +31,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check that both compose files run MobyGuard the same way
+        run: python3 scripts/check-compose-files.py
+
       - name: Resolve version from git tag
         id: version
         run: |

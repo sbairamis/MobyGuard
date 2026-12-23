@@ -19,7 +19,6 @@ public static class Variables
     public static int ClientLockoutMinutes { get; } = 30;
 
     public static int SessionExpiryDays { get; } = 7;
-    public static int AuditLogRetentionDays { get; } = 90;
 
     private static string ResolveAppVersion()
     {

@@ -3,12 +3,14 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using MobyGuard.Classes;
 using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.RetentionPolicyDtos;
 using MobyGuard.Database.Models;
 using MobyGuard.Enumerators;
+using MobyGuard.Configuration;
 using MobyGuard.Global;
 using MobyGuard.Helpers;
 using MobyGuard.Pagination;
@@ -1136,6 +1138,8 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
     public async Task SchedulerMaintenanceTick_PurgesExpiredAuditLogsOnSchedule_WithoutDeletingRecentRows()
     {
         var nowUtc = DateTime.UtcNow;
+        var retentionDays = _factory.Services.GetRequiredService<IOptions<AuditLogOptions>>().Value.RetentionDays;
+        Assert.Equal(365, retentionDays);
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -1143,13 +1147,18 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
             db.AuditLogs.AddRange(
                 new AuditLog("old-user", "repo/old", "pull", nameof(AuditLogEnums.Description.Token_Issued))
                 {
-                    CreatedAt = nowUtc.AddDays(-(Variables.AuditLogRetentionDays + 5)),
-                    UpdatedAt = nowUtc.AddDays(-(Variables.AuditLogRetentionDays + 5))
+                    CreatedAt = nowUtc.AddDays(-(retentionDays + 5)),
+                    UpdatedAt = nowUtc.AddDays(-(retentionDays + 5))
                 },
                 new AuditLog("recent-user", "repo/recent", "pull", nameof(AuditLogEnums.Description.Token_Issued))
                 {
                     CreatedAt = nowUtc.AddDays(-1),
                     UpdatedAt = nowUtc.AddDays(-1)
+                },
+                new AuditLog("last-quarter-user", "repo/recent", "pull", nameof(AuditLogEnums.Description.Token_Issued))
+                {
+                    CreatedAt = nowUtc.AddDays(-100),
+                    UpdatedAt = nowUtc.AddDays(-100)
                 });
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
@@ -1164,12 +1173,13 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
             var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
             Assert.False(await db.AuditLogs.AnyAsync(a => a.Username == "old-user", TestContext.Current.CancellationToken));
             Assert.True(await db.AuditLogs.AnyAsync(a => a.Username == "recent-user", TestContext.Current.CancellationToken));
+            Assert.True(await db.AuditLogs.AnyAsync(a => a.Username == "last-quarter-user", TestContext.Current.CancellationToken));
 
             // Add another expired row and confirm hourly throttling skips cleanup 5 minutes later, then purges 2 hours later
             db.AuditLogs.Add(new AuditLog("expired-later", "repo/later", "pull", nameof(AuditLogEnums.Description.Token_Issued))
             {
-                CreatedAt = nowUtc.AddDays(-(Variables.AuditLogRetentionDays + 1)),
-                UpdatedAt = nowUtc.AddDays(-(Variables.AuditLogRetentionDays + 1))
+                CreatedAt = nowUtc.AddDays(-(retentionDays + 1)),
+                UpdatedAt = nowUtc.AddDays(-(retentionDays + 1))
             });
             await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }

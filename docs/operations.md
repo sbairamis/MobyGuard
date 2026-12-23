@@ -68,3 +68,12 @@ docker exec registry /bin/registry garbage-collect /etc/docker/registry/config.y
 - **Preview the result** with `--dry-run`.
 
 Afterwards, select **Mark as done** in the disk-space notice on the Images page.
+
+## Audit log
+
+MobyGuard keeps audit log entries for 365 days and deletes older ones every hour. `AUDIT_LOG_RETENTION_DAYS` changes
+the period; `0` keeps every entry. Compliance rules such as PCI DSS ask for a year.
+
+**Export as CSV** on the Audit log page downloads every entry the current search matches, newest first, with times in
+UTC. A value that a spreadsheet would run as a formula, one starting with `=`, `+`, `-` or `@`, begins with an
+apostrophe in the file. Each export is recorded in the audit log with its search and number of entries.

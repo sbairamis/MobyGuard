@@ -28,7 +28,8 @@ public class AuditLogEnums
         Retention_Policy_Created = 21,
         Retention_Policy_Updated = 22,
         Retention_Policy_Deleted = 23,
-        Tag_Deleted = 24
+        Tag_Deleted = 24,
+        Audit_Log_Exported = 25
     }
 
     public enum SearchBy

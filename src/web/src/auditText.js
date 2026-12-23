@@ -26,7 +26,8 @@ const EVENT_NAMES = {
   Webhook_Created: 'Channel added',
   Webhook_Updated: 'Channel changed',
   Webhook_Deleted: 'Channel removed',
-  Webhook_Tested: 'Test message sent'
+  Webhook_Tested: 'Test message sent',
+  Audit_Log_Exported: 'Audit log exported'
 }
 
 /** The name of an event; one the dashboard does not know yet reads "Some_Event" as "Some event". */
@@ -83,7 +84,22 @@ const FIELDS = {
   removedPermissions: 'Access policies removed',
   actions: 'Access',
   service: 'Service',
-  command: 'Command'
+  command: 'Command',
+  search: 'Search by',
+  value: 'Search',
+  entries: 'Entries'
+}
+
+const SEARCHES = {
+  none: 'nothing, every entry',
+  Username: 'who',
+  Repository: 'repository',
+  Description: 'event',
+  Target: 'target',
+  UserId: 'user ID',
+  Actions: 'actions',
+  Details: 'details',
+  ClientIp: 'client IP'
 }
 
 const SCHEDULES = { 1: 'every hour', 24: 'every day', 168: 'every week', 720: 'every 30 days' }
@@ -92,6 +108,7 @@ const LISTS = new Set(['pattern', 'protected', 'countedTags', 'uncountedTags', '
 function formatValue(key, raw) {
   const value = raw.trim()
   if (key === 'intervalHours') return value === '—' || value === '0' ? 'by hand only' : SCHEDULES[value] || `every ${value} hours`
+  if (key === 'search') return SEARCHES[value] || value
   if (value === '—') return 'none'
   if (value === 'true') return 'yes'
   if (value === 'false') return 'no'

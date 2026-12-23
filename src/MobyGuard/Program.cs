@@ -26,6 +26,7 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 
 builder.Services.AddValidatedOptions<RegistryTokenOptions>();
 builder.Services.AddValidatedOptions<PasswordOptions>();
+builder.Services.AddValidatedOptions<AuditLogOptions>();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
