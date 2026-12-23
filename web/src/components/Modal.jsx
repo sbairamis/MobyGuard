@@ -29,6 +29,8 @@ export default function Modal({ title, onClose, onSubmit, size, children }) {
     function onKeyDown(e) {
       if (openDialogs[openDialogs.length - 1] !== dialog) return
       if (e.key === 'Escape') {
+        // An open note (popover) inside the dialog closes first, by itself.
+        if (dialog.querySelector(':popover-open')) return
         e.preventDefault()
         close()
         return
