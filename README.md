@@ -53,7 +53,7 @@ docker compose up -d
 in with the same account:
 
 ```bash
-docker compose logs mobyguard
+docker compose logs mobyguard | grep -A1 "Setup token"
 docker login localhost:5000
 ```
 
