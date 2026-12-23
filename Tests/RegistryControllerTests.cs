@@ -272,6 +272,30 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
     private int ConfigReads() => _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/blobs/", StringComparison.Ordinal));
 
     [Fact]
+    public async Task GetTags_DescribesEachTagsImage_ItsDigestSizeAndPlatforms_AlsoFromTheCache()
+    {
+        _factory.RegistryHandler.AddDemoTag("multi-arch");
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var _ in new[] { "read from the registry", "read from the cache" })
+        {
+            var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, TestContext.Current.CancellationToken);
+            Assert.NotNull(tags);
+
+            var images = tags.TagImages.ToDictionary(t => t.Tag);
+            Assert.Equal(FakeDockerRegistryHandler.DemoDigest, images["v1.0.0"].Digest);
+            Assert.Equal(4096, images["v1.0.0"].SizeBytes);
+            Assert.Equal(["linux/amd64"], images["v1.0.0"].Platforms);
+
+            // A multi-platform tag: its index's digest, the size of its default platform (linux/amd64), and its
+            // platforms without the attestation.
+            Assert.Equal(FakeDockerRegistryHandler.MultiArchIndexDigest, images["multi-arch"].Digest);
+            Assert.Equal(4096, images["multi-arch"].SizeBytes);
+            Assert.Equal(["linux/amd64", "linux/arm64/v8"], images["multi-arch"].Platforms);
+        }
+    }
+
+    [Fact]
     public async Task GetTags_ListsTheNewestBuildFirst_AndTagsWithoutARealDateLastByName()
     {
         var registry = _factory.RegistryHandler;

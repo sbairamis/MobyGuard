@@ -28,6 +28,12 @@ public class RegistryRepositoryTagsDto
     /// <summary>The build date of each tag in <see cref="Tags"/> that has a real one, in the same order.</summary>
     public List<RegistryTagDateDto> TagDates { get; set; } = [];
 
+    /// <summary>
+    /// The image each tag in <see cref="Tags"/> points to, in the same order, for the tags that could be read; empty
+    /// when the tags are listed by name.
+    /// </summary>
+    public List<RegistryTagImageDto> TagImages { get; set; } = [];
+
     public bool CanPush { get; set; }
     public bool CanDelete { get; set; }
 
@@ -45,6 +51,20 @@ public class RegistryTagDateDto
 
     /// <summary>When the image the tag points to was built, from its config.</summary>
     public DateTime CreatedAt { get; set; }
+}
+
+public class RegistryTagImageDto
+{
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>The image's digest: tags with the same one are the same image.</summary>
+    public string Digest { get; set; } = string.Empty;
+
+    /// <summary>Compressed size of the image's layers; for a multi-platform image, of its default platform.</summary>
+    public long SizeBytes { get; set; }
+
+    /// <summary>Its platforms, such as "linux/amd64" or "linux/arm64/v8"; empty when the image does not say.</summary>
+    public List<string> Platforms { get; set; } = [];
 }
 
 public class RegistryTagPullsDto
