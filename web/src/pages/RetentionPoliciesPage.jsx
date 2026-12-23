@@ -441,7 +441,7 @@ export default function RetentionPoliciesPage({ notify }) {
               data-autofocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="CI builds cleanup"
+              placeholder="e.g. CI builds cleanup"
             />
           </Field>
 
@@ -477,7 +477,7 @@ export default function RetentionPoliciesPage({ notify }) {
                 min={1}
                 value={maxAgeDays}
                 onChange={(e) => setMaxAgeDays(e.target.value)}
-                placeholder="30"
+                placeholder="e.g. 30"
               />
             </Field>
           </div>
@@ -494,7 +494,7 @@ export default function RetentionPoliciesPage({ notify }) {
                 disabled={keepLastCount === ''}
                 value={countedTagPatterns}
                 onChange={(e) => setCountedTagPatterns(e.target.value)}
-                placeholder="v*"
+                placeholder="e.g. v*"
               />
             </Field>
 
@@ -505,7 +505,7 @@ export default function RetentionPoliciesPage({ notify }) {
                 disabled={keepLastCount === ''}
                 value={uncountedTagPatterns}
                 onChange={(e) => setUncountedTagPatterns(e.target.value)}
-                placeholder="*.rc.*"
+                placeholder="e.g. *.rc.*"
               />
             </Field>
           </div>
@@ -531,7 +531,7 @@ export default function RetentionPoliciesPage({ notify }) {
               spellCheck={false}
               value={protectedTagPatterns}
               onChange={(e) => setProtectedTagPatterns(e.target.value)}
-              placeholder="latest,prod*,v*"
+              placeholder="e.g. latest, prod*, v*"
             />
           </Field>
 

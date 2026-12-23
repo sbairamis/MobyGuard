@@ -382,7 +382,7 @@ export default function PermissionsPage({ user, notify }) {
                     spellCheck={false}
                     value={formUsernamePattern}
                     onChange={(e) => setFormUsernamePattern(e.target.value)}
-                    placeholder="rpi-*, lattepanda-*, or site01_*"
+                    placeholder="e.g. rpi-*, lattepanda-* or site01_*"
                   />
                 </Field>
               )}

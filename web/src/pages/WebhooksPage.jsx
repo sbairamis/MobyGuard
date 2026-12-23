@@ -302,7 +302,7 @@ export default function WebhooksPage({ notify }) {
                 data-autofocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Team A deploys"
+                placeholder="e.g. Team A deploys"
               />
             </Field>
 
