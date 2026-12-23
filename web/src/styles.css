@@ -197,7 +197,7 @@ main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; po
   display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden;
   background: var(--border); border: 1px solid var(--border); border-radius: var(--r-sm);
 }
-.facts.framed > div { flex: 1 1 200px; padding: 10px 14px; background: var(--panel); }
+.facts.framed > div { flex: 1 1 120px; padding: 10px 12px; background: var(--panel); }
 .facts.framed > .wide { flex-basis: 100%; }
 .meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .meta-card { background: var(--bg2); padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--border); }
@@ -392,11 +392,12 @@ td code { overflow-wrap: anywhere; }
 .status.off::before { background: transparent; border: 1.5px solid var(--dim); width: 7px; height: 7px; }
 
 /* Access rights: pull, push and delete always in the same three places, so a column can be scanned. */
-.access { display: inline-flex; gap: 3px; }
+.access { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .access span {
   font-size: 12.5px; font-weight: 600; line-height: 21px; padding: 0 7px; border-radius: var(--r-xs);
   border: 1px solid transparent;
 }
+.access span { white-space: nowrap; overflow-wrap: normal; }
 .access .pull { color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
 .access .push { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .access .delete { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
@@ -411,7 +412,8 @@ td code { overflow-wrap: anywhere; }
 
 /* Registry explorer: repositories, tags and the selected image side by side in one frame. */
 .explorer {
-  display: grid; grid-template-columns: 290px 230px minmax(0, 1fr);
+  /* The lists grow with wide screens (up to 420 and 320 px) and keep today's widths below about 1500 px. */
+  display: grid; grid-template-columns: clamp(290px, 24%, 420px) clamp(230px, 17%, 320px) minmax(0, 1fr);
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
   flex: 1 1 0; min-height: 520px; overflow: hidden;
 }
@@ -441,7 +443,8 @@ td code { overflow-wrap: anywhere; }
 .list-item.active .tag-meta, .list-item.active .pull-count { color: var(--muted); }
 .list-note { margin: 0; padding: 9px 14px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
 
-.inspector { display: flex; flex-direction: column; gap: 22px; }
+/* Capped so tables and lines keep a readable width on very wide screens. */
+.inspector { display: flex; flex-direction: column; gap: 22px; max-width: 1000px; }
 .inspector-title { display: flex; flex-direction: column; gap: 8px; }
 .image-ref { font-family: var(--mono); font-size: 20px; font-weight: 700; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
 .image-ref .repo { color: var(--muted); font-weight: 500; }
