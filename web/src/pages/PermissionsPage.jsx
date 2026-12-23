@@ -287,7 +287,7 @@ export default function PermissionsPage({ user, notify }) {
             page={query.page}
             pageSize={PAGE_SIZE}
             total={totalRecords}
-            noun="policies"
+            noun={['policy', 'policies']}
             onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
           />
         )}

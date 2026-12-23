@@ -187,7 +187,7 @@ export default function AuditLogsPage({ notify }) {
           page={query.page}
           pageSize={PAGE_SIZE}
           total={totalRecords}
-          noun="events"
+          noun={['event', 'events']}
           onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
         />
       </div>

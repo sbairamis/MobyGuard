@@ -98,10 +98,10 @@ export default function WebhooksPage({ notify }) {
 
       if (editingSub) {
         await api.put(`/api/v1/WebhookSubscription/${editingSub.id}`, payload)
-        notify(`Changes to ${payload.name} saved`, 'ok')
+        notify(`Changes to “${payload.name}” saved`, 'ok')
       } else {
         await api.post('/api/v1/WebhookSubscription', payload)
-        notify(`${payload.name} added`, 'ok')
+        notify(`“${payload.name}” added`, 'ok')
       }
 
       setModalOpen(false)
@@ -115,14 +115,14 @@ export default function WebhooksPage({ notify }) {
 
   async function handleDelete(sub) {
     const confirmed = await confirm({
-      title: `Remove ${sub.name}?`,
+      title: `Remove “${sub.name}”?`,
       message: 'MobyGuard stops posting to this channel. The channel itself is not changed.',
       confirmLabel: 'Remove channel'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/WebhookSubscription/${sub.id}`)
-      notify(`${sub.name} removed`, 'ok')
+      notify(`“${sub.name}” removed`, 'ok')
       subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -134,9 +134,9 @@ export default function WebhooksPage({ notify }) {
     try {
       const res = await api.post(`/api/v1/WebhookSubscription/${sub.id}/test`)
       if (res?.success) {
-        notify(`Test message delivered to ${sub.name}`, 'ok')
+        notify(`Test message delivered to “${sub.name}”`, 'ok')
       } else {
-        notify(`${sub.name} did not accept the test message (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'no answer'}`, 'err')
+        notify(`“${sub.name}” did not accept the test message (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'no answer'}`, 'err')
       }
       subscriptionsQuery.reload()
     } catch (err) {
