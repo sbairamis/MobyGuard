@@ -3,23 +3,32 @@
 ## Reverse proxy and HTTPS
 
 Docker clients send the password with every token request, so in production serve MobyGuard and the registry over HTTPS
-through a reverse proxy. `compose.yml` publishes MobyGuard on `127.0.0.1` only, so that clients have to use the proxy.
+through a reverse proxy. `compose.yml` publishes both on `127.0.0.1` only, so that clients have to use the proxy.
 
-Set your domain as `ALLOWED_HOSTS` in `.env`. MobyGuard always accepts `localhost` and `mobyguard` as well, which the
-health check and the registry events use:
-
-```bash
-ALLOWED_HOSTS=registry.example.com
-```
-
-Then point Docker clients at the domain for their tokens:
+`compose.yml` includes one: [Caddy](https://caddyserver.com), which gets and renews a certificate by itself. Point
+your domain's DNS at the server, open ports 80 and 443, and set in `.env`:
 
 ```bash
+DOMAIN=registry.example.com
 REGISTRY_TOKEN_REALM=https://registry.example.com/api/v1/Token
 ```
 
-This Nginx configuration serves both on one domain. Requests under `/v2/` go to the registry, all others to MobyGuard.
-It reaches them by their service names, so run Nginx in the same Compose project or on its network.
+Then start everything with the `https` profile:
+
+```bash
+docker compose --profile https up -d
+docker login registry.example.com
+```
+
+Caddy sends requests under `/v2/` to the registry and all others to MobyGuard, and redirects plain HTTP to HTTPS.
+MobyGuard answers to `DOMAIN` unless `ALLOWED_HOSTS` says otherwise.
+
+### Another proxy
+
+To use a proxy you already run, leave out the profile, set `ALLOWED_HOSTS` to your domain alongside
+`REGISTRY_TOKEN_REALM`, and route the same way. This Nginx configuration does that: requests under `/v2/` go to the
+registry, all others to MobyGuard. It reaches them by their service names, so run Nginx in the same Compose project or
+on its network.
 
 ```nginx
 server {

@@ -15,7 +15,7 @@ services:
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:?Set REGISTRY_WEBHOOK_SECRET in .env, for example to the output of openssl rand -hex 32}
       PasswordOptions__Pepper: ${PASSWORD_PEPPER:-}
-      AllowedHosts: ${ALLOWED_HOSTS:-localhost;mobyguard}
+      AllowedHosts: ${ALLOWED_HOSTS:-${DOMAIN:-localhost}}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
@@ -65,8 +65,48 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  caddy:
+    image: caddy:2
+    profiles:
+      - https
+    restart: unless-stopped
+    container_name: caddy
+    depends_on:
+      - mobyguard
+      - registry
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+configs:
+  caddyfile:
+    content: |
+      ${DOMAIN:-localhost} {
+        handle /v2/* {
+          reverse_proxy registry:5000
+        }
+        handle {
+          reverse_proxy mobyguard:8080
+        }
+      }
+
 volumes:
   signing-key:
   certs:
   sqlite-data:
   registry-data:
+  caddy-data:
+  caddy-config:

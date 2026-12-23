@@ -57,8 +57,8 @@ docker compose logs mobyguard
 docker login localhost:5000
 ```
 
-For production, continue with [Deployment](docs/deployment.md). It covers HTTPS, the signing key and using a registry
-you already run.
+For production, continue with [Deployment](docs/deployment.md): HTTPS takes two settings and
+`docker compose --profile https up -d`.
 
 ## Configuration
 
@@ -69,7 +69,8 @@ Settings are read from `.env`.
 | `API_VERSION` | `latest` | Image tag to run. Pin a release in production. |
 | `API_BIND_IP` | `127.0.0.1` | Host address on which the port is published. |
 | `API_PORT` | `8080` | Host port. |
-| `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain; `localhost` and `mobyguard` are always accepted. |
+| `DOMAIN` | empty | Name clients use, for [HTTPS through Caddy](docs/deployment.md#reverse-proxy-and-https). |
+| `ALLOWED_HOSTS` | `DOMAIN` | Accepted host names, separated by semicolons; `localhost` and `mobyguard` are always accepted. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_BIND_IP` | `127.0.0.1` | Host address on which the registry's port is published. |
 | `REGISTRY_PORT` | `5000` | Host port of the registry. |
