@@ -140,6 +140,8 @@ aside nav a.active svg { color: var(--accent-text); }
 
 main { display: flex; flex-direction: column; overflow-y: auto; min-width: 0; position: relative; }
 .page { flex: 1; width: 100%; padding: 28px 32px 32px; }
+/* A page whose last frame takes the rest of the window, so the frame scrolls inside and the page does not. */
+.page.fill { display: flex; flex-direction: column; }
 .app-footer {
   margin-top: auto; padding: 10px 32px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
@@ -376,7 +378,7 @@ td code { overflow-wrap: anywhere; }
 .explorer {
   display: grid; grid-template-columns: 290px 230px minmax(0, 1fr);
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
-  height: calc(100vh - 168px); min-height: 520px; overflow: hidden;
+  flex: 1 1 0; min-height: 520px; overflow: hidden;
 }
 .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .pane + .pane { border-left: 1px solid var(--border); }
@@ -578,7 +580,7 @@ th.audit-what { width: 17rem; }
 }
 
 @media (max-width: 1180px) {
-  .explorer { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto; height: auto; }
+  .explorer { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto auto; flex: none; }
   .explorer .pane:nth-child(1), .explorer .pane:nth-child(2) { max-height: 420px; }
   .explorer .pane:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); }
 }
