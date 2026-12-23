@@ -88,7 +88,6 @@ export default function AuditLogsPage({ notify }) {
       <div className="page-head">
         <div>
           <h1>Audit log</h1>
-          <p className="sub">Every sign-in, push, pull, delete and change, newest first.</p>
         </div>
         <button onClick={logsQuery.reload} disabled={loading}>
           <Icon name="refresh" size={15} />

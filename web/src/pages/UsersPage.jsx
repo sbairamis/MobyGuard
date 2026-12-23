@@ -157,7 +157,6 @@ export default function UsersPage({ user: currentUser, notify }) {
       <div className="page-head">
         <div>
           <h1>Users</h1>
-          <p className="sub">People and service accounts that sign in here or with docker login.</p>
         </div>
         {isAdmin && (
           <button className="primary" onClick={openAddModal}>

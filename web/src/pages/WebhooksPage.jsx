@@ -166,7 +166,6 @@ export default function WebhooksPage({ notify }) {
       <div className="page-head">
         <div>
           <h1>Notifications</h1>
-          <p className="sub">Post pushes, deletes and retention runs to a Slack, Teams or Discord channel.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />
