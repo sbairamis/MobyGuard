@@ -268,7 +268,7 @@ export default function UsersPage({ user: currentUser, notify }) {
           page={query.page}
           pageSize={PAGE_SIZE}
           total={totalRecords}
-          noun="accounts"
+          noun={['account', 'accounts']}
           onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
         />
       </div>

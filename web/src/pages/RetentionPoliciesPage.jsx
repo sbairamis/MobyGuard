@@ -120,7 +120,7 @@ export default function RetentionPoliciesPage({ notify }) {
       const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
       if (!report.dryRun) {
         notify(
-          `${report.policyName} ran: ${report.deletedDigestsCount} ${report.deletedDigestsCount === 1 ? 'image' : 'images'} deleted` +
+          `“${report.policyName}” ran: ${report.deletedDigestsCount} ${report.deletedDigestsCount === 1 ? 'image' : 'images'} deleted` +
             (problems > 0 ? `, ${problems} ${problems === 1 ? 'problem' : 'problems'}. The report lists them.` : ''),
           problems > 0 ? 'err' : 'ok'
         )
@@ -209,10 +209,10 @@ export default function RetentionPoliciesPage({ notify }) {
 
       if (editingPolicy) {
         await api.put(`/api/v1/RetentionPolicy/${editingPolicy.id}`, payload)
-        notify(`Changes to ${payload.name} saved`, 'ok')
+        notify(`Changes to “${payload.name}” saved`, 'ok')
       } else {
         await api.post('/api/v1/RetentionPolicy', payload)
-        notify(`Retention policy ${payload.name} created`, 'ok')
+        notify(`Retention policy “${payload.name}” created`, 'ok')
       }
       setModalOpen(false)
       policiesQuery.reload()
@@ -225,14 +225,14 @@ export default function RetentionPoliciesPage({ notify }) {
 
   async function handleDeletePolicy(policy) {
     const confirmed = await confirm({
-      title: `Delete ${policy.name}?`,
+      title: `Delete “${policy.name}”?`,
       message: 'The policy and its schedule are removed. Images in the registry are not changed.',
       confirmLabel: 'Delete policy'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/RetentionPolicy/${policy.id}`)
-      notify(`Retention policy ${policy.name} deleted`, 'ok')
+      notify(`Retention policy “${policy.name}” deleted`, 'ok')
       policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -242,7 +242,7 @@ export default function RetentionPoliciesPage({ notify }) {
   async function handleRunPolicy(policy, dryRun) {
     if (!dryRun) {
       const confirmed = await confirm({
-        title: `Run ${policy.name} now?`,
+        title: `Run “${policy.name}” now?`,
         message: 'Images that match its rules are deleted from the registry for good. Use Preview to see them first.',
         confirmLabel: 'Run now'
       })
