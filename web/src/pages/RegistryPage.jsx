@@ -134,6 +134,13 @@ export default function RegistryPage({ user, notify }) {
   const filteredRepos = repos.filter((r) => r.name.toLowerCase().includes(query))
   const pendingGc = gcStatus?.pendingDeletedManifestsCount || 0
   const shownPulls = tagPulls[manifest?.reference]
+  // A multi-platform tag shows one platform's layers and size at a time; this names it, e.g. "linux/arm64/v8".
+  const shownPlatformEntry = manifest?.isMultiArch
+    ? manifest.platforms?.find((p) => p.digest === manifest.selectedPlatformDigest)
+    : null
+  const shownPlatform = shownPlatformEntry
+    ? [shownPlatformEntry.os, shownPlatformEntry.architecture, shownPlatformEntry.variant].filter(Boolean).join('/')
+    : null
 
   return (
     <div className="page">
@@ -373,7 +380,7 @@ export default function RegistryPage({ user, notify }) {
                         ? `${manifest.platforms?.filter((p) => !p.isAttestation).length || 0} platforms`
                         : `${manifest.os || 'linux'}/${manifest.architecture || 'amd64'}`}
                     </span>
-                    <span className="badge">{formatBytes(manifest.totalSizeBytes)}</span>
+                    {!manifest.isMultiArch && <span className="badge">{formatBytes(manifest.totalSizeBytes)}</span>}
                   </div>
                 </div>
 
@@ -402,7 +409,7 @@ export default function RegistryPage({ user, notify }) {
                   )}
                   {manifest.layers?.length > 0 && (
                     <div>
-                      <dt>Layers</dt>
+                      <dt>{shownPlatform ? `Layers of ${shownPlatform}` : 'Layers'}</dt>
                       <dd>
                         {manifest.layers.length} {manifest.layers.length === 1 ? 'layer' : 'layers'}
                         <div className="muted small">{formatBytes(manifest.totalSizeBytes)} compressed</div>
@@ -443,7 +450,6 @@ export default function RegistryPage({ user, notify }) {
                           <tr>
                             <th>Platform</th>
                             <th>Digest</th>
-                            <th className="num">Size</th>
                             <th><span className="visually-hidden">Show</span></th>
                           </tr>
                         </thead>
@@ -459,7 +465,6 @@ export default function RegistryPage({ user, notify }) {
                                   {p.isAttestation && <span className="muted"> (attestation)</span>}
                                 </td>
                                 <td><Digest value={p.digest} short /></td>
-                                <td className="num muted">{formatBytes(p.size)}</td>
                                 <td className="num">
                                   <button
                                     className="sm"
@@ -510,7 +515,7 @@ export default function RegistryPage({ user, notify }) {
 
                 {manifest.layers?.length > 0 && (
                   <div>
-                    <h3 className="section-title">Layers</h3>
+                    <h3 className="section-title">{shownPlatform ? `Layers of ${shownPlatform}` : 'Layers'}</h3>
                     <div className="table-wrap bordered">
                       <table>
                         <thead>
