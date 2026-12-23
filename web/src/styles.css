@@ -270,6 +270,9 @@ input:disabled, select:disabled { opacity: .6; }
 .field .input-with-button input { flex: 1; width: auto; }
 fieldset.field { border: 0; padding: 0; margin: 0; min-width: 0; }
 fieldset.field > legend { padding: 0; margin-bottom: 6px; }
+.field [aria-invalid="true"] { border-color: var(--err); }
+/* Room above the pinned dialog buttons when a failed save scrolls to the first field to fix. */
+.modal :is(input, select, textarea) { scroll-margin-block: 16px 88px; }
 .field-error { font-size: 12.5px; color: var(--err); font-weight: 500; line-height: 1.45; }
 .field-hint { font-size: 12.5px; color: var(--muted); font-weight: 400; line-height: 1.45; }
 .field-optional { font-weight: 400; color: var(--dim); }
