@@ -612,25 +612,26 @@ export default function RetentionPoliciesPage({ notify }) {
             <table>
               <thead>
                 <tr>
-                  <th>Image</th>
-                  <th>Digest</th>
+                  <th className="report-image">Image</th>
                   <th>Created</th>
                   <th>Outcome</th>
-                  <th>Why</th>
+                  <th className="report-why">Why</th>
                 </tr>
               </thead>
               <tbody>
                 {executionReport.items?.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="empty">No repository matched, so no tag was checked.</td>
+                    <td colSpan={4} className="empty">No repository matched, so no tag was checked.</td>
                   </tr>
                 ) : (
                   executionReport.items.map((item, idx) => {
                     const outcome = OUTCOMES[item.action] || { label: item.action, tone: '' }
                     return (
                       <tr key={idx}>
-                        <td className="mono nowrap">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</td>
-                        <td><Digest value={item.digest} short /></td>
+                        <td className="report-image">
+                          <div className="mono">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</div>
+                          {item.digest && <div className="cell-sub"><Digest value={item.digest} short /></div>}
+                        </td>
                         <td className="muted nowrap">{formatDate(item.createdAt)}</td>
                         <td><span className={`badge ${outcome.tone}`}>{outcome.label}</span></td>
                         <td className="muted small">{item.reason}</td>
