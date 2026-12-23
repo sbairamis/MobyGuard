@@ -16,6 +16,7 @@
   --text: #e9edf1;
   --muted: #a9b4bf;
   --dim: #8995a1;
+  --placeholder: #838e9a;
   --accent: #f2c230;
   --accent-ink: #1e1700;
   --accent-text: #f2c230;
@@ -52,6 +53,7 @@
   --text: #17202a;
   --muted: #4c5866;
   --dim: #57636f;
+  --placeholder: #6a7581;
   --accent: #f2c230;
   --accent-ink: #1e1700;
   --accent-text: #7a5900;
@@ -255,7 +257,9 @@ input, select, textarea {
   border-radius: var(--r-sm); padding: 0 10px; height: var(--h); min-width: 0;
   transition: border-color .12s, box-shadow .12s;
 }
-input::placeholder, textarea::placeholder { color: var(--dim); opacity: 1; }
+/* Lighter than real values (still 4.5:1 on a field), and examples start with "e.g.", so an example is not mistaken
+   for something already filled in. */
+input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
 textarea { padding: 8px 10px; height: auto; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--ring); }
 input:disabled, select:disabled { opacity: .6; }

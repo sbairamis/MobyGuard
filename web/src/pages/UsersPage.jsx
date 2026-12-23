@@ -310,7 +310,7 @@ export default function UsersPage({ user: currentUser, notify }) {
                     spellCheck={false}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="ci-deployer"
+                    placeholder="e.g. ci-deployer"
                   />
                 </Field>
                 <Field label="Role">
@@ -332,7 +332,7 @@ export default function UsersPage({ user: currentUser, notify }) {
                   maxLength={500}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Who or what it is for, for example the CI deployer of team-a"
+                  placeholder="Who or what it is for, e.g. the CI deployer of team-a"
                 />
               </Field>
 

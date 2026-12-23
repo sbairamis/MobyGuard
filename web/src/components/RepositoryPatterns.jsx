@@ -91,7 +91,7 @@ export default function RepositoryPatternField({ value, onChange, repositories =
           spellCheck={false}
           aria-label="Repository or pattern to add"
           aria-describedby={invalid.length > 0 ? `${hintId} ${errorId}` : hintId}
-          placeholder="team-a/api, team-a/*, or *"
+          placeholder="e.g. team-a/api, team-a/* or *"
         />
         <button type="button" onClick={commit}>
           <Icon name="plus" size={14} /> Add
