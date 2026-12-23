@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, formatAge, formatBytes, formatCount, formatDate, PULL_COUNT_HINT } from '../api'
+import { api, formatAge, formatBytes, formatCount, formatDate, PULL_COUNT_HINT, TAG_PULL_COUNT_HINT } from '../api'
 import Access from '../components/Access'
 import DeleteImageDialog from '../components/DeleteImageDialog'
 import Digest from '../components/Digest'
@@ -312,7 +312,7 @@ export default function RegistryPage({ user, notify }) {
                             <span
                               className="pull-count"
                               aria-label={`${tagPulls[tag].pullCount} pulls`}
-                              title={`${tagPulls[tag].pullCount.toLocaleString()} pulls, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${PULL_COUNT_HINT}`}
+                              title={`${tagPulls[tag].pullCount.toLocaleString()} pulls of this image, last ${formatDate(tagPulls[tag].lastPulledAt)}. ${TAG_PULL_COUNT_HINT}`}
                             >
                               <Icon name="download" size={12} /> {formatCount(tagPulls[tag].pullCount)}
                             </span>
@@ -392,8 +392,8 @@ export default function RegistryPage({ user, notify }) {
                     <dd>{manifest.createdAt ? formatDate(manifest.createdAt) : 'Not recorded'}</dd>
                   </div>
                   {tags.includes(manifest.reference) && (
-                    <div title={PULL_COUNT_HINT}>
-                      <dt>Pulls of this tag</dt>
+                    <div title={TAG_PULL_COUNT_HINT}>
+                      <dt>Pulls of this image</dt>
                       <dd>
                         {(shownPulls?.pullCount || 0).toLocaleString()}
                         {shownPulls && <div className="muted small">Last {formatDate(shownPulls.lastPulledAt)}</div>}

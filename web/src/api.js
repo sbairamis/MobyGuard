@@ -133,6 +133,10 @@ export const PULL_COUNT_HINT =
   'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
   'A pull that finds the image already up to date, and update checks, are not counted.'
 
+export const TAG_PULL_COUNT_HINT =
+  `${PULL_COUNT_HINT} A tag counts the pulls of the image it points to now; ` +
+  'a push that moves it to another image starts again at 0, and the earlier pulls stay in the repository total.'
+
 // Always numbers: "last week" or "yesterday" would be calendar words, wrong for a build 13 days or 40 hours ago.
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' })
 const AGE_UNITS = [

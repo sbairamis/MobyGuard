@@ -152,7 +152,12 @@ public partial class RegistryRepository(
                 .AsNoTracking()
                 .Where(p => repositoryNames.Contains(p.Repository))
                 .GroupBy(p => p.Repository)
-                .Select(g => new { Repository = g.Key, PullCount = g.Sum(p => p.PullCount), LastPulledAt = g.Max(p => p.LastPulledAt) })
+                .Select(g => new
+                {
+                    Repository = g.Key,
+                    PullCount = g.Sum(p => p.PullCount + p.EarlierImagesPullCount),
+                    LastPulledAt = g.Max(p => p.LastPulledAt)
+                })
                 .ToDictionaryAsync(t => t.Repository, StringComparer.Ordinal);
 
             foreach (var repository in repositories)
@@ -356,10 +361,12 @@ public partial class RegistryRepository(
                         .ToList(),
                 CanPush = canPush,
                 CanDelete = canDelete,
-                PullCount = pulls.Sum(p => p.PullCount),
+                PullCount = pulls.Sum(p => p.PullCount + p.EarlierImagesPullCount),
                 LastPulledAt = pulls.Count > 0 ? pulls.Max(p => p.LastPulledAt) : null,
+                // A tag whose image has not been pulled since the tag moved to it is left out, rather than shown
+                // with the date its earlier image was last pulled.
                 TagPulls = pulls
-                    .Where(p => currentTags.Contains(p.Reference))
+                    .Where(p => currentTags.Contains(p.Reference) && p.PullCount > 0)
                     .Select(p => new RegistryTagPullsDto { Tag = p.Reference, PullCount = p.PullCount, LastPulledAt = p.LastPulledAt })
                     .ToList()
             });

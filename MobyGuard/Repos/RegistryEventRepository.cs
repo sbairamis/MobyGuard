@@ -150,7 +150,11 @@ public partial class RegistryEventRepository(
                 actor: new AuditActor(actorUserId, actorDisplay),
                 clientAddress: eventIp);
 
-            if (action == "pull")
+            if (action == "push")
+            {
+                pullCounts.ObservePush(repoName, tag, digest);
+            }
+            else if (action == "pull")
             {
                 pullCounts.Observe(
                     repoName,
