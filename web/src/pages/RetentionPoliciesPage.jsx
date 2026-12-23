@@ -1,5 +1,7 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { api, formatDate, formatErrorMessage } from '../api'
+import EmptyState from '../components/EmptyState'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Digest from '../components/Digest'
 import Icon from '../components/Icon'
@@ -75,6 +77,7 @@ export default function RetentionPoliciesPage({ notify }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingPolicy, setEditingPolicy] = useState(null)
 
+  const countingHintId = useId()
   const [name, setName] = useState('')
   const [repositoryPatterns, setRepositoryPatterns] = useState(['*'])
   const [keepLastCount, setKeepLastCount] = useState('10')
@@ -120,7 +123,7 @@ export default function RetentionPoliciesPage({ notify }) {
       const problems = report.skippedRepositoriesCount + report.failedDeletionsCount
       if (!report.dryRun) {
         notify(
-          `${report.policyName} ran: ${report.deletedDigestsCount} ${report.deletedDigestsCount === 1 ? 'image' : 'images'} deleted` +
+          `“${report.policyName}” ran: ${report.deletedDigestsCount} ${report.deletedDigestsCount === 1 ? 'image' : 'images'} deleted` +
             (problems > 0 ? `, ${problems} ${problems === 1 ? 'problem' : 'problems'}. The report lists them.` : ''),
           problems > 0 ? 'err' : 'ok'
         )
@@ -209,10 +212,10 @@ export default function RetentionPoliciesPage({ notify }) {
 
       if (editingPolicy) {
         await api.put(`/api/v1/RetentionPolicy/${editingPolicy.id}`, payload)
-        notify(`Changes to ${payload.name} saved`, 'ok')
+        notify(`Changes to “${payload.name}” saved`, 'ok')
       } else {
         await api.post('/api/v1/RetentionPolicy', payload)
-        notify(`Retention policy ${payload.name} created`, 'ok')
+        notify(`Retention policy “${payload.name}” created`, 'ok')
       }
       setModalOpen(false)
       policiesQuery.reload()
@@ -225,14 +228,14 @@ export default function RetentionPoliciesPage({ notify }) {
 
   async function handleDeletePolicy(policy) {
     const confirmed = await confirm({
-      title: `Delete ${policy.name}?`,
+      title: `Delete “${policy.name}”?`,
       message: 'The policy and its schedule are removed. Images in the registry are not changed.',
       confirmLabel: 'Delete policy'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/RetentionPolicy/${policy.id}`)
-      notify(`Retention policy ${policy.name} deleted`, 'ok')
+      notify(`Retention policy “${policy.name}” deleted`, 'ok')
       policiesQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -242,7 +245,7 @@ export default function RetentionPoliciesPage({ notify }) {
   async function handleRunPolicy(policy, dryRun) {
     if (!dryRun) {
       const confirmed = await confirm({
-        title: `Run ${policy.name} now?`,
+        title: `Run “${policy.name}” now?`,
         message: 'Images that match its rules are deleted from the registry for good. Use Preview to see them first.',
         confirmLabel: 'Run now'
       })
@@ -274,7 +277,6 @@ export default function RetentionPoliciesPage({ notify }) {
       <div className="page-head">
         <div>
           <h1>Retention policies</h1>
-          <p className="sub">Delete old images automatically. Images with a protected tag are always kept.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />
@@ -282,16 +284,18 @@ export default function RetentionPoliciesPage({ notify }) {
         </button>
       </div>
 
-      <FilterBar
-        fields={FILTER_FIELDS}
-        field={searchBy}
-        value={filterValue}
-        onChange={(field, value) => {
-          setSearchBy(field)
-          setFilterValue(value)
-        }}
-        onClear={() => setFilterValue('')}
-      />
+      {(loading || policies.length > 0) && (
+        <FilterBar
+          fields={FILTER_FIELDS}
+          field={searchBy}
+          value={filterValue}
+          onChange={(field, value) => {
+            setSearchBy(field)
+            setFilterValue(value)
+          }}
+          onClear={() => setFilterValue('')}
+        />
+      )}
 
       <div className="card tight">
         <div className="table-wrap stackable wide">
@@ -316,9 +320,24 @@ export default function RetentionPoliciesPage({ notify }) {
               ) : filteredPolicies.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty">
-                    {policies.length
-                      ? 'No policy matches this search.'
-                      : 'No policies yet. Without one, images stay in the registry until someone deletes them.'}
+                    {policies.length ? (
+                      <EmptyState
+                        title="No policy matches this search"
+                        action={<button type="button" onClick={() => setFilterValue('')}>Clear search</button>}
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No retention policies yet"
+                        action={
+                          <button type="button" className="primary" onClick={openCreateModal}>
+                            <Icon name="plus" size={15} />
+                            New policy
+                          </button>
+                        }
+                      >
+                        Without one, images stay in the registry until someone deletes them.
+                      </EmptyState>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -413,17 +432,16 @@ export default function RetentionPoliciesPage({ notify }) {
           onClose={() => setModalOpen(false)}
           onSubmit={handleSavePolicy}
         >
-          <label className="field">
-            Name
+          <Field label="Name">
             <input
               type="text"
               required
               data-autofocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="CI builds cleanup"
+              placeholder="e.g. CI builds cleanup"
             />
-          </label>
+          </Field>
 
           <RepositoryPatternField
             value={repositoryPatterns}
@@ -432,8 +450,16 @@ export default function RetentionPoliciesPage({ notify }) {
           />
 
           <div className="form-grid-2">
-            <label className="field">
-              <span>Keep the newest <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Keep the newest"
+              optional
+              help={
+                <>
+                  <p>How many images to keep in each repository, newest first.</p>
+                  <p>An image counts once however many tags it has, and protected images do not take a place.</p>
+                </>
+              }
+            >
               <input
                 type="number"
                 min={1}
@@ -441,108 +467,140 @@ export default function RetentionPoliciesPage({ notify }) {
                 onChange={(e) => setKeepLastCount(e.target.value)}
                 placeholder="10"
               />
-              <span className="field-hint">
-                Images to keep in each repository. An image counts once however many tags it has; protected
-                images do not use up a place.
-              </span>
-            </label>
+            </Field>
 
-            <label className="field">
-              <span>Delete after (days) <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Delete after (days)"
+              optional
+              help={
+                <>
+                  <p>Images older than this are deleted, except the newest ones kept and protected ones.</p>
+                  <p>
+                    Ages come from the image's build date. Images without a real one (no date, or the 1970/1980
+                    placeholder written by reproducible builds such as Jib, ko or Buildpacks) are never deleted
+                    automatically.
+                  </p>
+                </>
+              }
+            >
               <input
                 type="number"
                 min={1}
                 value={maxAgeDays}
                 onChange={(e) => setMaxAgeDays(e.target.value)}
-                placeholder="30"
+                placeholder="e.g. 30"
               />
-              <span className="field-hint">
-                Images older than this are deleted, except the newest ones kept above and protected ones.
-              </span>
-            </label>
+            </Field>
           </div>
-          <span className="field-hint">
-            Ages come from the image's build date. Images without a real one (no date, or the 1970/1980 placeholder
-            written by reproducible builds such as Jib, ko or Buildpacks) are never deleted automatically.
-          </span>
 
           <div className="form-grid-2">
-            <label className="field">
-              <span>Count only tags matching <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Count only tags"
+              optional
+              describedBy={keepLastCount === '' ? countingHintId : undefined}
+              help={
+                <>
+                  <p>
+                    Only images with a tag matching one of these take a place among the newest kept, for example{' '}
+                    <code>v*</code> for releases. Empty counts every image.
+                  </p>
+                  <p>Images that do not count are deleted, unless they are protected or, with Delete after, still recent.</p>
+                </>
+              }
+            >
               <input
                 type="text"
                 spellCheck={false}
                 disabled={keepLastCount === ''}
                 value={countedTagPatterns}
                 onChange={(e) => setCountedTagPatterns(e.target.value)}
-                placeholder="v*"
+                placeholder="e.g. v*"
               />
-            </label>
+            </Field>
 
-            <label className="field">
-              <span>Don't count tags matching <span className="field-optional">(optional)</span></span>
+            <Field
+              label="Don't count tags"
+              optional
+              describedBy={keepLastCount === '' ? countingHintId : undefined}
+              help={
+                <>
+                  <p>
+                    Tags matching these never take a place among the newest kept, for example <code>*.rc.*</code> for
+                    release candidates. An image still counts if another of its tags does, so a release tagged on a
+                    release candidate's image counts as a release.
+                  </p>
+                  <p>Images that do not count are deleted, unless they are protected or, with Delete after, still recent.</p>
+                </>
+              }
+            >
               <input
                 type="text"
                 spellCheck={false}
                 disabled={keepLastCount === ''}
                 value={uncountedTagPatterns}
                 onChange={(e) => setUncountedTagPatterns(e.target.value)}
-                placeholder="*.rc.*"
+                placeholder="e.g. *.rc.*"
               />
-            </label>
+            </Field>
           </div>
-          <span className="field-hint">
-            {keepLastCount === ''
-              ? 'Set Keep the newest to choose which tags it counts.'
-              : 'Only images with a counted tag take one of the newest places. The others are deleted, unless they ' +
-                'are protected or, with Delete after, still recent. Leave both empty to count every image. Patterns ' +
-                'work as in Protected tags.'}
-          </span>
+          {keepLastCount === '' && (
+            <span className="field-hint" id={countingHintId}>
+              Set Keep the newest to choose which tags it counts.
+            </span>
+          )}
 
-          <label className="field">
-            Protected tags
+          <Field
+            label="Protected tags"
+            help={
+              <>
+                <p>Images with a tag matching any of these patterns are never deleted.</p>
+                <p>
+                  Separate patterns with commas or spaces. <code>*</code> matches any run of characters and{' '}
+                  <code>?</code> exactly one, ignoring case. The same goes for the tag fields above.
+                </p>
+              </>
+            }
+          >
             <input
               type="text"
               spellCheck={false}
               value={protectedTagPatterns}
               onChange={(e) => setProtectedTagPatterns(e.target.value)}
-              placeholder="latest,prod*,v*"
+              placeholder="e.g. latest, prod*, v*"
             />
-            <span className="field-hint">
-              Images with a tag matching any of these patterns are never deleted. Separate patterns with commas or
-              spaces; <code>*</code> matches any run of characters and <code>?</code> exactly one, ignoring case.
-            </span>
-          </label>
+          </Field>
 
-          <label className="field">
-            Runs
-            <select
-              value={runIntervalHours}
-              onChange={(e) => setRunIntervalHours(e.target.value)}
-            >
-              <option value="">By hand only</option>
-              <option value="1">Every hour</option>
-              <option value="24">Every day</option>
-              <option value="168">Every week</option>
-              <option value="720">Every 30 days</option>
-            </select>
-          </label>
+          <div className="form-grid-2">
+            <Field label="Runs">
+              <select
+                value={runIntervalHours}
+                onChange={(e) => setRunIntervalHours(e.target.value)}
+              >
+                <option value="">By hand only</option>
+                <option value="1">Every hour</option>
+                <option value="24">Every day</option>
+                <option value="168">Every week</option>
+                <option value="720">Every 30 days</option>
+              </select>
+            </Field>
 
-          <label className="row check-toggle">
-            <input
-              type="checkbox"
-              checked={isEnabled}
-              onChange={(e) => setIsEnabled(e.target.checked)}
-            />
-            <span>Enabled: runs on its schedule</span>
-          </label>
+            <label className="row check-toggle align-end">
+              <input
+                type="checkbox"
+                checked={isEnabled}
+                onChange={(e) => setIsEnabled(e.target.checked)}
+              />
+              <span>Enabled: runs on its schedule</span>
+            </label>
+          </div>
 
           <div className="modal-foot">
             <button type="button" className="ghost" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingPolicy ? 'Save changes' : 'Create policy')}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {editingPolicy ? 'Save changes' : 'Create policy'}
             </button>
           </div>
         </Modal>
@@ -612,25 +670,26 @@ export default function RetentionPoliciesPage({ notify }) {
             <table>
               <thead>
                 <tr>
-                  <th>Image</th>
-                  <th>Digest</th>
+                  <th className="report-image">Image</th>
                   <th>Created</th>
                   <th>Outcome</th>
-                  <th>Why</th>
+                  <th className="report-why">Why</th>
                 </tr>
               </thead>
               <tbody>
                 {executionReport.items?.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="empty">No repository matched, so no tag was checked.</td>
+                    <td colSpan={4} className="empty">No repository matched, so no tag was checked.</td>
                   </tr>
                 ) : (
                   executionReport.items.map((item, idx) => {
                     const outcome = OUTCOMES[item.action] || { label: item.action, tone: '' }
                     return (
                       <tr key={idx}>
-                        <td className="mono nowrap">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</td>
-                        <td><Digest value={item.digest} short /></td>
+                        <td className="report-image">
+                          <div className="mono">{item.tag ? `${item.repository}:${item.tag}` : item.repository}</div>
+                          {item.digest && <div className="cell-sub"><Digest value={item.digest} short /></div>}
+                        </td>
                         <td className="muted nowrap">{formatDate(item.createdAt)}</td>
                         <td><span className={`badge ${outcome.tone}`}>{outcome.label}</span></td>
                         <td className="muted small">{item.reason}</td>

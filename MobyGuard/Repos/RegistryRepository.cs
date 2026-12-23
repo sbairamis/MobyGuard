@@ -58,7 +58,13 @@ public partial class RegistryRepository(
 
     private static string GetTagDigestsCacheKey(string repoName) => $"registry:tag-digests:{repoName.ToLowerInvariant()}";
 
-    private static string GetImageDatesCacheKey(string repoName) => $"registry:image-dates:{repoName.ToLowerInvariant()}";
+    private static string GetImageDatesCacheKey(string repoName) => $"registry:tag-images:{repoName.ToLowerInvariant()}";
+
+    /// <summary>What the tag list shows about an image: its real build date (or none), compressed size and platforms.</summary>
+    private sealed record TagImage(DateTime? CreatedAt, long SizeBytes, IReadOnlyList<string> Platforms);
+
+    /// <summary>The image each tag points to, for the tags that could be read.</summary>
+    private sealed record TagReadings(Dictionary<string, DateTime> Dates, Dictionary<string, (string Digest, TagImage Image)> Images);
 
     /// <summary>Makes creating the two caches of build dates atomic: GetOrCreate alone lets two requests each create one.</summary>
     private static readonly Lock TagDatesCacheLock = new();
@@ -152,11 +158,24 @@ public partial class RegistryRepository(
                 .AsNoTracking()
                 .Where(p => repositoryNames.Contains(p.Repository))
                 .GroupBy(p => p.Repository)
-                .Select(g => new { Repository = g.Key, PullCount = g.Sum(p => p.PullCount), LastPulledAt = g.Max(p => p.LastPulledAt) })
+                .Select(g => new
+                {
+                    Repository = g.Key,
+                    PullCount = g.Sum(p => p.PullCount + p.EarlierImagesPullCount),
+                    LastPulledAt = g.Max(p => p.LastPulledAt)
+                })
                 .ToDictionaryAsync(t => t.Repository, StringComparer.Ordinal);
+
+            var pinned = (await context.PinnedRepositories
+                    .AsNoTracking()
+                    .Where(p => p.UserId == callerId)
+                    .Select(p => p.Repository)
+                    .ToListAsync())
+                .ToHashSet(StringComparer.Ordinal);
 
             foreach (var repository in repositories)
             {
+                repository.IsPinned = pinned.Contains(repository.Name);
                 if (pullTotals.TryGetValue(repository.Name, out var totals))
                 {
                     repository.PullCount = totals.PullCount;
@@ -334,7 +353,8 @@ public partial class RegistryRepository(
                 cache.Set(tagsCacheKey, tags, TagsCacheDuration);
             }
 
-            var dates = await GetTagDatesAsync(repoName, tags);
+            var readings = await GetTagDatesAsync(repoName, tags);
+            var dates = readings?.Dates;
             var orderedTags = dates is null ? tags : OrderNewestFirst(tags, dates);
 
             var pulls = await context.ImagePullCounts
@@ -354,12 +374,26 @@ public partial class RegistryRepository(
                         .Where(dates.ContainsKey)
                         .Select(t => new RegistryTagDateDto { Tag = t, CreatedAt = dates[t] })
                         .ToList(),
+                TagImages = readings is null
+                    ? []
+                    : orderedTags
+                        .Where(readings.Images.ContainsKey)
+                        .Select(t => new RegistryTagImageDto
+                        {
+                            Tag = t,
+                            Digest = readings.Images[t].Digest,
+                            SizeBytes = readings.Images[t].Image.SizeBytes,
+                            Platforms = [.. readings.Images[t].Image.Platforms]
+                        })
+                        .ToList(),
                 CanPush = canPush,
                 CanDelete = canDelete,
-                PullCount = pulls.Sum(p => p.PullCount),
+                PullCount = pulls.Sum(p => p.PullCount + p.EarlierImagesPullCount),
                 LastPulledAt = pulls.Count > 0 ? pulls.Max(p => p.LastPulledAt) : null,
+                // A tag whose image has not been pulled since the tag moved to it is left out, rather than shown
+                // with the date its earlier image was last pulled.
                 TagPulls = pulls
-                    .Where(p => currentTags.Contains(p.Reference))
+                    .Where(p => currentTags.Contains(p.Reference) && p.PullCount > 0)
                     .Select(p => new RegistryTagPullsDto { Tag = p.Reference, PullCount = p.PullCount, LastPulledAt = p.LastPulledAt })
                     .ToList()
             });
@@ -377,7 +411,7 @@ public partial class RegistryRepository(
     /// read before comes from the cache; a tag that cannot be read is left out and tried again next time. Null when
     /// the repository has more than <see cref="MaxTagsToDate"/> tags.
     /// </summary>
-    private async Task<Dictionary<string, DateTime>?> GetTagDatesAsync(string repoName, List<string> tags)
+    private async Task<TagReadings?> GetTagDatesAsync(string repoName, List<string> tags)
     {
         if (tags.Count > MaxTagsToDate)
         {
@@ -385,7 +419,7 @@ public partial class RegistryRepository(
         }
 
         TagDigests digests;
-        ConcurrentDictionary<string, DateTime?> createdByDigest;
+        ConcurrentDictionary<string, TagImage> createdByDigest;
         lock (TagDatesCacheLock)
         {
             digests = cache.GetOrCreate(GetTagDigestsCacheKey(repoName), entry =>
@@ -396,7 +430,7 @@ public partial class RegistryRepository(
             createdByDigest = cache.GetOrCreate(GetImageDatesCacheKey(repoName), entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = ImageDatesCacheDuration;
-                return new ConcurrentDictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+                return new ConcurrentDictionary<string, TagImage>(StringComparer.OrdinalIgnoreCase);
             })!;
         }
 
@@ -420,17 +454,20 @@ public partial class RegistryRepository(
         }
 
         var dates = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        var images = new Dictionary<string, (string Digest, TagImage Image)>(StringComparer.Ordinal);
         foreach (var tag in tags)
         {
-            if (digests.ByTag.TryGetValue(tag, out var digest)
-                && createdByDigest.TryGetValue(digest, out var createdAt)
-                && createdAt is { } date)
+            if (digests.ByTag.TryGetValue(tag, out var digest) && createdByDigest.TryGetValue(digest, out var image))
             {
-                dates[tag] = date;
+                images[tag] = (digest, image);
+                if (image.CreatedAt is { } date)
+                {
+                    dates[tag] = date;
+                }
             }
         }
 
-        return dates;
+        return new TagReadings(dates, images);
     }
 
     /// <summary>
@@ -441,7 +478,7 @@ public partial class RegistryRepository(
         string repoName,
         List<string> tags,
         ConcurrentDictionary<string, string> digestByTag,
-        ConcurrentDictionary<string, DateTime?> createdByDigest)
+        ConcurrentDictionary<string, TagImage> createdByDigest)
     {
         using var client = CreateRegistryClient([
             new RegistryAccessEntryDto
@@ -456,7 +493,8 @@ public partial class RegistryRepository(
         var images = new ConcurrentDictionary<string, Lazy<Task<ImageDetails>>>(
             createdByDigest.Select(image => KeyValuePair.Create(
                 image.Key,
-                new Lazy<Task<ImageDetails>>(Task.FromResult(new ImageDetails(image.Value, []))))),
+                new Lazy<Task<ImageDetails>>(Task.FromResult(new ImageDetails(
+                    image.Value.CreatedAt, [], SizeBytes: image.Value.SizeBytes, Platforms: image.Value.Platforms))))),
             StringComparer.OrdinalIgnoreCase);
 
         using var throttle = new SemaphoreSlim(RetentionScanParallelism);
@@ -468,7 +506,11 @@ public partial class RegistryRepository(
                 var (_, resolved, _) = await ResolveRetentionTagAsync(client, repoName, tag, images, CancellationToken.None);
                 if (resolved is not null)
                 {
-                    createdByDigest[resolved.Digest] = RetentionRules.HasRealCreationDate(resolved.CreatedAt) ? resolved.CreatedAt : null;
+                    var image = await images[resolved.Digest].Value;
+                    createdByDigest[resolved.Digest] = new TagImage(
+                        RetentionRules.HasRealCreationDate(resolved.CreatedAt) ? resolved.CreatedAt : null,
+                        image.SizeBytes,
+                        image.Platforms ?? []);
                     digestByTag[tag] = resolved.Digest;
                 }
             }
@@ -800,7 +842,7 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.Forbidden, ResponseMessages.RegistryRepositoryAccessDenied);
             }
 
-            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress);
+            return await DeleteManifestCoreAsync(repoName, refTrimmed, new AuditActor(user.Id, user.Username), clientAddress, notify: true);
         }
         catch (HttpRequestException ex)
         {
@@ -815,7 +857,8 @@ public partial class RegistryRepository(
 
     /// <summary>
     /// Deletes an image by digest on behalf of retention, attributed to <paramref name="actor"/>: the admin who
-    /// started the run, or "system" for scheduled runs. Callers are authorised already.
+    /// started the run, or "system" for scheduled runs. Callers are authorised already. No notification is sent for
+    /// the image: the run sends one summary for all of them.
     /// </summary>
     internal async Task<Result> DeleteManifestForRetentionAsync(string repository, string digest, AuditActor actor, IPAddress? clientAddress)
     {
@@ -827,7 +870,7 @@ public partial class RegistryRepository(
                 return Result.Failure(RepositoryStatus.BadRequest, ResponseMessages.InvalidManifestReference);
             }
 
-            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress);
+            return await DeleteManifestCoreAsync(repoName, digest, actor, clientAddress, notify: false);
         }
         catch (HttpRequestException ex)
         {
@@ -849,7 +892,7 @@ public partial class RegistryRepository(
         }
     }
 
-    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress)
+    private async Task<Result> DeleteManifestCoreAsync(string repoName, string refTrimmed, AuditActor actor, IPAddress? clientAddress, bool notify)
     {
         using var client = CreateRegistryClient([
             new RegistryAccessEntryDto
@@ -909,7 +952,10 @@ public partial class RegistryRepository(
 
         await context.SaveChangesAsync();
 
-        webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
+        if (notify)
+        {
+            webhookQueue.Enqueue("delete", actor.Username, repoName, refTrimmed);
+        }
 
         return Result.Success();
     }

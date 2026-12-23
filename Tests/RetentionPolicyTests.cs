@@ -877,6 +877,116 @@ public class RetentionPolicyTests : IClassFixture<CustomWebApplicationFactory>, 
         });
     }
 
+    [Fact]
+    public async Task ARetentionRun_SendsOneSummary_InsteadOfAMessagePerDeletedImage_AndARunThatChangedNothingSendsNone()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var channelRes = await adminClient.PostAsJsonAsync(
+            "/api/v1/WebhookSubscription",
+            new MobyGuard.Database.Dtos.WebhookSubscriptionDtos.SaveWebhookSubscriptionDto
+            {
+                Name = "everything",
+                Provider = "Slack",
+                TargetUrl = "https://hooks.slack.com/services/T1/B1/everything",
+                RepositoryPattern = "*",
+                NotifyOnPush = true,
+                NotifyOnDelete = true,
+                NotifyOnRetention = true,
+                IsEnabled = true
+            },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, channelRes.StatusCode);
+
+        _factory.RegistryHandler.SetDemoTagManifest("build-new", "sha256:f111111111111111111111111111111111111111111111111111111111111111", DaysAgoIso(1));
+        _factory.RegistryHandler.SetDemoTagManifest("build-old", "sha256:f222222222222222222222222222222222222222222222222222222222222222", DaysAgoIso(10));
+        _factory.RegistryHandler.SetDemoTagManifest("build-older", "sha256:f333333333333333333333333333333333333333333333333333333333333333", DaysAgoIso(20));
+        var policy = await CreatePolicyAsync(adminClient, "Newest Build", keepLastCount: 1, protectedTagPatterns: "v*");
+
+        // Two images deleted: one message for the run, none per image.
+        _factory.OutboundWebhookHandler.Reset();
+        var report = await RunPolicyAsync(adminClient, policy.Id, dryRun: false);
+        Assert.Equal(2, report.DeletedDigestsCount);
+        await _factory.WaitForOutboundWebhooksAsync();
+        var summary = Assert.Single(_factory.OutboundWebhookHandler.ReceivedRequests);
+        Assert.Contains("Retention Policy Executed", summary.Body);
+        Assert.Contains("deleted 2 tags (2 images) in 1 repository: team-a/demo-app (2)", summary.Body);
+
+        // The scope field names the policy's patterns only; the summary is in the message text.
+        var texts = new List<string>();
+        void Collect(System.Text.Json.JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.Object: foreach (var p in e.EnumerateObject()) Collect(p.Value); break;
+                case System.Text.Json.JsonValueKind.Array: foreach (var i in e.EnumerateArray()) Collect(i); break;
+                case System.Text.Json.JsonValueKind.String: texts.Add(e.GetString()!); break;
+            }
+        }
+        Collect(System.Text.Json.JsonDocument.Parse(summary.Body).RootElement);
+        Assert.Contains("*Repository / Scope:*\n`team-a/*`", texts);
+
+        // The same policy again finds nothing to delete, which is not worth a message.
+        _factory.OutboundWebhookHandler.Reset();
+        Assert.Equal(0, (await RunPolicyAsync(adminClient, policy.Id, dryRun: false)).DeletedTagsCount);
+        await _factory.WaitForOutboundWebhooksAsync();
+        Assert.Empty(_factory.OutboundWebhookHandler.ReceivedRequests);
+
+        // A deletion the registry refuses is worth one, although nothing was deleted.
+        const string refusedDigest = "sha256:f444444444444444444444444444444444444444444444444444444444444444";
+        _factory.RegistryHandler.SetDemoTagManifest("build-refused", refusedDigest, DaysAgoIso(30));
+        _factory.RegistryHandler.FailRequests(path => path.EndsWith($"/manifests/{refusedDigest}"), HttpMethod.Delete);
+        Assert.Equal(1, (await RunPolicyAsync(adminClient, policy.Id, dryRun: false)).FailedDeletionsCount);
+        _factory.RegistryHandler.ClearFaults();
+        await _factory.WaitForOutboundWebhooksAsync();
+        var failure = Assert.Single(_factory.OutboundWebhookHandler.ReceivedRequests);
+        Assert.Contains("1 deletion failed", failure.Body);
+        Assert.DoesNotContain("deleted 0", failure.Body);
+
+        // A dry run sends nothing, and an image deleted by hand is still notified on its own.
+        _factory.OutboundWebhookHandler.Reset();
+        await RunPolicyAsync(adminClient, policy.Id, dryRun: true);
+        var manualDelete = await adminClient.DeleteAsync(
+            "/api/v1/Registry/manifest?repositoryName=team-a/demo-app&reference=build-refused",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, manualDelete.StatusCode);
+        await _factory.WaitForOutboundWebhooksAsync();
+        var deleted = Assert.Single(_factory.OutboundWebhookHandler.ReceivedRequests);
+        Assert.Contains("Image Deleted", deleted.Body);
+    }
+
+    [Fact]
+    public void RetentionNotification_NamesTheRepositoriesWithTheMostDeletions_AndCountsTheRest()
+    {
+        var result = new RetentionExecutionResultDto
+        {
+            PolicyName = "Nightly",
+            DeletedDigestsCount = 13,
+            DeletedTagsCount = 14,
+            SkippedRepositoriesCount = 1
+        };
+        for (var i = 1; i <= RetentionPolicyRepositoryLimit + 2; i++)
+        {
+            result.Items.Add(new RetentionTagActionDto { Repository = $"team/app-{i:D2}", Tag = "a", Action = "Deleted" });
+        }
+
+        result.Items.Add(new RetentionTagActionDto { Repository = "team/app-07", Tag = "b", Action = "Deleted" });
+        result.Items.Add(new RetentionTagActionDto { Repository = "team/app-07", Tag = "c", Action = "Kept" });
+        result.Items.Add(new RetentionTagActionDto { Repository = "team/broken", Action = "Error" });
+
+        var text = MobyGuard.Repos.RetentionPolicyRepository.DescribeRunForNotification(result);
+
+        Assert.Equal(
+            "policy 'Nightly': deleted 14 tags (13 images) in 12 repositories: team/app-07 (2), team/app-01 (1), " +
+            "team/app-02 (1), team/app-03 (1), team/app-04 (1), team/app-05 (1), team/app-06 (1), team/app-08 (1), " +
+            "team/app-09 (1), team/app-10 (1) and 2 more; 1 repository skipped because the registry could not be read",
+            text);
+
+        Assert.Null(MobyGuard.Repos.RetentionPolicyRepository.DescribeRunForNotification(
+            new RetentionExecutionResultDto { PolicyName = "Nightly" }));
+    }
+
+    private const int RetentionPolicyRepositoryLimit = MobyGuard.Repos.RetentionPolicyRepository.NotifiedRepositoriesLimit;
+
     private static string DaysAgoIso(int days) => DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ssZ");
 
     private static async Task<RetentionPolicyDto> CreatePolicyAsync(

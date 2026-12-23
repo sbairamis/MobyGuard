@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using MobyGuard.Classes;
+using MobyGuard.Database.Context;
 using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.RepositoryPermissionDtos;
 using MobyGuard.Database.Dtos.WebhookSubscriptionDtos;
@@ -268,6 +270,30 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
     private int ManifestReads() => _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/manifests/", StringComparison.Ordinal));
 
     private int ConfigReads() => _factory.RegistryHandler.RequestLog.Count(r => r.StartsWith("GET /v2/team-a/demo-app/blobs/", StringComparison.Ordinal));
+
+    [Fact]
+    public async Task GetTags_DescribesEachTagsImage_ItsDigestSizeAndPlatforms_AlsoFromTheCache()
+    {
+        _factory.RegistryHandler.AddDemoTag("multi-arch");
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+
+        foreach (var _ in new[] { "read from the registry", "read from the cache" })
+        {
+            var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(DemoTagsUrl, TestContext.Current.CancellationToken);
+            Assert.NotNull(tags);
+
+            var images = tags.TagImages.ToDictionary(t => t.Tag);
+            Assert.Equal(FakeDockerRegistryHandler.DemoDigest, images["v1.0.0"].Digest);
+            Assert.Equal(4096, images["v1.0.0"].SizeBytes);
+            Assert.Equal(["linux/amd64"], images["v1.0.0"].Platforms);
+
+            // A multi-platform tag: its index's digest, the size of its default platform (linux/amd64), and its
+            // platforms without the attestation.
+            Assert.Equal(FakeDockerRegistryHandler.MultiArchIndexDigest, images["multi-arch"].Digest);
+            Assert.Equal(4096, images["multi-arch"].SizeBytes);
+            Assert.Equal(["linux/amd64", "linux/arm64/v8"], images["multi-arch"].Platforms);
+        }
+    }
 
     [Fact]
     public async Task GetTags_ListsTheNewestBuildFirst_AndTagsWithoutARealDateLastByName()
@@ -912,6 +938,92 @@ public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory
         Assert.NotNull(repositories);
         Assert.Equal(6, repositories.Single(r => r.Name == "team-a/demo-app").PullCount);
         Assert.Equal(0, repositories.Single(r => r.Name == "team-b/secret-app").PullCount);
+    }
+
+    [Fact]
+    public async Task PullCounts_OfATag_StartAgainWhenAPushMovesItToAnotherImage_AndStayInTheRepositoryTotal()
+    {
+        var adminClient = await _factory.CreateAuthenticatedClientAsync(PrimaryKeys.UserTypes.Admin);
+        var registry = _factory.CreateClient();
+        registry.DefaultRequestHeaders.Add("X-Registry-Webhook-Secret", CustomWebApplicationFactory.WebhookSecret);
+        _factory.RegistryHandler.AddDemoTag("latest");
+        _factory.RegistryHandler.AddDemoTag("stable");
+
+        const string manifest = "application/vnd.oci.image.manifest.v1+json";
+        const string imageA = "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+        const string imageB = "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+        const string imageC = "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+        var eventNumber = 0;
+
+        RegistryEventItemDto Event(string action, string tag, string digest) => new()
+        {
+            Id = $"move-{++eventNumber}",
+            Action = action,
+            Target = new RegistryEventTargetDto { MediaType = manifest, Repository = "team-a/demo-app", Tag = tag, Digest = digest },
+            Request = new RegistryEventRequestDto
+            {
+                Method = action == "pull" ? "GET" : "PUT",
+                Addr = $"198.51.100.{eventNumber}:40000",
+                UserAgent = "docker/27.5.1"
+            },
+            Actor = new RegistryEventActorDto { Name = "ci-bot" }
+        };
+
+        async Task Send(params RegistryEventItemDto[] events)
+        {
+            var res = await registry.PostAsJsonAsync(
+                "/api/v1/Registry/events", new RegistryEventEnvelopeDto { Events = [.. events] }, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        async Task<(long Total, Dictionary<string, long> Tags)> Counts()
+        {
+            var tags = await adminClient.GetFromJsonAsync<RegistryRepositoryTagsDto>(
+                "/api/v1/Registry/tags?repositoryName=team-a/demo-app&refresh=true", TestContext.Current.CancellationToken);
+            Assert.NotNull(tags);
+            return (tags.PullCount, tags.TagPulls.ToDictionary(t => t.Tag, t => t.PullCount, StringComparer.Ordinal));
+        }
+
+        await Send(Event("push", "latest", imageA));
+        await Send(Event("pull", "latest", imageA), Event("pull", "latest", imageA), Event("pull", "latest", imageA));
+        Assert.Equal((3L, 3L), (await Counts() is var first ? (first.Total, first.Tags["latest"]) : default));
+
+        // The new `latest` has not been pulled yet: the tag shows no pulls, the repository still counts the old ones.
+        await Send(Event("push", "latest", imageB));
+        var moved = await Counts();
+        Assert.Equal(3, moved.Total);
+        Assert.False(moved.Tags.ContainsKey("latest"));
+
+        await Send(Event("pull", "latest", imageB), Event("pull", "latest", imageB));
+        Assert.Equal((5L, 2L), (await Counts() is var second ? (second.Total, second.Tags["latest"]) : default));
+
+        // Pushing the same image again, as CI does when nothing changed, keeps the count.
+        await Send(Event("push", "latest", imageB));
+        Assert.Equal(2, (await Counts()).Tags["latest"]);
+
+        // One batch, in the order the registry reports it: a client still pulling the old image, then a push of
+        // another one and its first pull. Only that last pull is the tag's.
+        await Send(Event("pull", "latest", imageB), Event("push", "latest", imageC), Event("pull", "latest", imageC));
+        Assert.Equal((7L, 1L), (await Counts() is var third ? (third.Total, third.Tags["latest"]) : default));
+
+        // A count stored before images were told apart belongs to the image pulled next, until the tag moves.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+            db.ImagePullCounts.Add(new ImagePullCount
+            {
+                Repository = "team-a/demo-app", Reference = "stable", PullCount = 4, LastPulledAt = DateTime.UtcNow.AddDays(-1)
+            });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await Send(Event("pull", "stable", imageA));
+        Assert.Equal((12L, 5L), (await Counts() is var legacy ? (legacy.Total, legacy.Tags["stable"]) : default));
+
+        await Send(Event("push", "stable", imageC));
+        var afterLegacyMove = await Counts();
+        Assert.Equal(12, afterLegacyMove.Total);
+        Assert.False(afterLegacyMove.Tags.ContainsKey("stable"));
     }
 
     [Fact]

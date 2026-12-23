@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
+import Field from '../components/Field'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
 import { useApiQuery } from '../hooks/useApiQuery'
@@ -67,7 +68,7 @@ export default function ProfilePage({ notify }) {
         <section className="card">
           <h2>Account</h2>
           {loadingProfile ? (
-            <div className="empty"><span className="spin" /></div>
+            <div className="empty"><span className="spin" /> Loading your account…</div>
           ) : (
             <dl className="facts">
               <div>
@@ -114,8 +115,7 @@ export default function ProfilePage({ notify }) {
             The same password signs you in here and with <code>docker login</code>.
           </p>
 
-          <label className="field">
-            Current password
+          <Field label="Current password">
             <input
               type="password"
               required
@@ -124,10 +124,12 @@ export default function ProfilePage({ notify }) {
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
             />
-          </label>
+          </Field>
 
-          <label className="field">
-            New password
+          <Field
+            label="New password"
+            hint="8–64 characters with upper- and lowercase letters, a number and a symbol. Common passwords and ones containing your username are refused."
+          >
             <input
               type="password"
               required
@@ -136,18 +138,15 @@ export default function ProfilePage({ notify }) {
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
             />
-            <span className="field-hint">
-              8–64 characters with upper- and lowercase letters, a number and a symbol. Common passwords and ones
-              containing your username are refused.
-            </span>
-          </label>
+          </Field>
 
           <div className="modal-foot">
             <button type="button" className="ghost" onClick={() => setShowPasswordModal(false)}>
               Cancel
             </button>
             <button type="submit" className="primary" disabled={savingPassword}>
-              {savingPassword ? <span className="spin" /> : 'Change password'}
+              {savingPassword && <span className="spin" aria-hidden="true" />}
+              Change password
             </button>
           </div>
         </Modal>

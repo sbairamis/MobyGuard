@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
@@ -156,7 +157,6 @@ export default function UsersPage({ user: currentUser, notify }) {
       <div className="page-head">
         <div>
           <h1>Users</h1>
-          <p className="sub">People and service accounts that sign in here or with docker login.</p>
         </div>
         {isAdmin && (
           <button className="primary" onClick={openAddModal}>
@@ -268,7 +268,7 @@ export default function UsersPage({ user: currentUser, notify }) {
           page={query.page}
           pageSize={PAGE_SIZE}
           total={totalRecords}
-          noun="accounts"
+          noun={['account', 'accounts']}
           onPageChange={(next) => setQuery((q) => ({ ...q, page: next }))}
         />
       </div>
@@ -286,8 +286,7 @@ export default function UsersPage({ user: currentUser, notify }) {
           onSubmit={handleSubmit}
         >
           {modalMode === 'password' ? (
-            <label className="field">
-              New password
+            <Field label="New password" hint={PASSWORD_HINT}>
               <input
                 type="password"
                 required
@@ -297,13 +296,11 @@ export default function UsersPage({ user: currentUser, notify }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              <span className="field-hint">{PASSWORD_HINT}</span>
-            </label>
+            </Field>
           ) : (
             <>
               <div className="form-grid-2">
-                <label className="field">
-                  Username
+                <Field label="Username">
                   <input
                     type="text"
                     required
@@ -312,11 +309,10 @@ export default function UsersPage({ user: currentUser, notify }) {
                     spellCheck={false}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="ci-deployer"
+                    placeholder="e.g. ci-deployer"
                   />
-                </label>
-                <label className="field">
-                  Role
+                </Field>
+                <Field label="Role">
                   <select
                     value={userTypeId}
                     onChange={(e) => setUserTypeId(e.target.value)}
@@ -326,23 +322,21 @@ export default function UsersPage({ user: currentUser, notify }) {
                       <option key={ut.id} value={ut.id}>{ut.type}</option>
                     ))}
                   </select>
-                </label>
+                </Field>
               </div>
 
-              <label className="field">
-                <span>Description <span className="field-optional">(optional)</span></span>
+              <Field label="Description" optional>
                 <textarea
                   rows={2}
                   maxLength={500}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Who or what it is for, for example the CI deployer of team-a"
+                  placeholder="Who or what it is for, e.g. the CI deployer of team-a"
                 />
-              </label>
+              </Field>
 
               {modalMode === 'add' && (
-                <label className="field">
-                  Password
+                <Field label="Password" hint={PASSWORD_HINT}>
                   <input
                     type="password"
                     required
@@ -351,8 +345,7 @@ export default function UsersPage({ user: currentUser, notify }) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                  <span className="field-hint">{PASSWORD_HINT}</span>
-                </label>
+                </Field>
               )}
 
               {modalMode === 'edit' && (
@@ -374,7 +367,8 @@ export default function UsersPage({ user: currentUser, notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : modalMode === 'add' ? 'Create account' : modalMode === 'edit' ? 'Save changes' : 'Reset password'}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {modalMode === 'add' ? 'Create account' : modalMode === 'edit' ? 'Save changes' : 'Reset password'}
             </button>
           </div>
         </Modal>

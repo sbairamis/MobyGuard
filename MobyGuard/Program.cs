@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -41,6 +42,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         options.KnownIPNetworks.Add(network);
     }
 });
+
+// Runs after ASP.NET Core has read AllowedHosts into the options.
+builder.Services.PostConfigure<HostFilteringOptions>(options =>
+    options.AllowedHosts = HostFilteringSetup.WithInternalHosts(options.AllowedHosts));
 
 builder.Services.AddControllers();
 

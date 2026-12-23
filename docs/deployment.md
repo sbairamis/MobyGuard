@@ -5,12 +5,14 @@
 Docker clients send the password with every token request, so in production serve MobyGuard and the registry over HTTPS
 through a reverse proxy. `compose.yml` publishes MobyGuard on `127.0.0.1` only, so that clients have to use the proxy.
 
-Add your domain to `ALLOWED_HOSTS` in `.env` and keep the two default names, which the health check and the registry
-events use:
+Set your domain as `ALLOWED_HOSTS` in `.env`. MobyGuard always accepts `localhost` and `mobyguard` as well, which the
+health check and the registry events use:
 
 ```bash
-ALLOWED_HOSTS=registry.example.com;localhost;mobyguard
+ALLOWED_HOSTS=registry.example.com
 ```
+
+Then point the registry's `REGISTRY_AUTH_TOKEN_REALM` at the domain: `https://registry.example.com/api/v1/Token`.
 
 This Nginx configuration serves both on one domain. Requests under `/v2/` go to the registry, all others to MobyGuard.
 

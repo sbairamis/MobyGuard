@@ -31,6 +31,39 @@ public class RegistryController(
         return HandleResult(result);
     }
 
+    [HttpPut("repositories/pins")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult> PinRepository([FromQuery] string repositoryName)
+    {
+        if (!TryGetCallerId(out var callerId))
+        {
+            return Unauthorized();
+        }
+
+        var result = await repository.PinRepository(repositoryName, callerId);
+
+        return HandleResult(result);
+    }
+
+    [HttpDelete("repositories/pins")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult> UnpinRepository([FromQuery] string repositoryName)
+    {
+        if (!TryGetCallerId(out var callerId))
+        {
+            return Unauthorized();
+        }
+
+        var result = await repository.UnpinRepository(repositoryName, callerId);
+
+        return HandleResult(result);
+    }
+
     [HttpGet("tags")]
     [ProducesResponseType(typeof(RegistryRepositoryTagsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]

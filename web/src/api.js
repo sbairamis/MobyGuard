@@ -30,6 +30,7 @@ const ERROR_MESSAGES = {
   _setupAlreadyCompleted: 'Setup is already done. Sign in instead.',
   _invalidSetupToken: 'This setup token is not valid. The current one is in the MobyGuard container log.',
   _registryRepositoryAccessDenied: 'Your access policies do not allow this in this repository.',
+  _tooManyPinnedRepositories: 'You can pin up to 100 repositories. Unpin one to pin another.',
   _registryManifestNotFound: 'This tag or image is no longer in the registry. Refresh to see what is there now.',
   _registryUpstreamError: 'MobyGuard could not reach the registry, or the registry refused its token. Check REGISTRY_URL in .env (RegistryTokenOptions:RegistryUrl without Docker Compose) and the REGISTRY_AUTH_TOKEN settings of the registry.',
   _retentionPolicyNotFound: 'This retention policy no longer exists. Refresh the list.',
@@ -132,6 +133,10 @@ export function formatCount(n) {
 export const PULL_COUNT_HINT =
   'Image downloads, counted like Docker Hub: one per GET of the image manifest. ' +
   'A pull that finds the image already up to date, and update checks, are not counted.'
+
+export const TAG_PULL_COUNT_HINT =
+  `${PULL_COUNT_HINT} A tag counts the pulls of the image it points to now; ` +
+  'a push that moves it to another image starts again at 0, and the earlier pulls stay in the repository total.'
 
 // Always numbers: "last week" or "yesterday" would be calendar words, wrong for a build 13 days or 40 hours ago.
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'always' })

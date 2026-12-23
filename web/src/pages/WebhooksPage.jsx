@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
+import EmptyState from '../components/EmptyState'
+import Field from '../components/Field'
 import FilterBar from '../components/FilterBar'
 import Icon from '../components/Icon'
 import Modal from '../components/Modal'
@@ -98,10 +100,10 @@ export default function WebhooksPage({ notify }) {
 
       if (editingSub) {
         await api.put(`/api/v1/WebhookSubscription/${editingSub.id}`, payload)
-        notify(`Changes to ${payload.name} saved`, 'ok')
+        notify(`Changes to “${payload.name}” saved`, 'ok')
       } else {
         await api.post('/api/v1/WebhookSubscription', payload)
-        notify(`${payload.name} added`, 'ok')
+        notify(`“${payload.name}” added`, 'ok')
       }
 
       setModalOpen(false)
@@ -115,14 +117,14 @@ export default function WebhooksPage({ notify }) {
 
   async function handleDelete(sub) {
     const confirmed = await confirm({
-      title: `Remove ${sub.name}?`,
+      title: `Remove “${sub.name}”?`,
       message: 'MobyGuard stops posting to this channel. The channel itself is not changed.',
       confirmLabel: 'Remove channel'
     })
     if (!confirmed) return
     try {
       await api.del(`/api/v1/WebhookSubscription/${sub.id}`)
-      notify(`${sub.name} removed`, 'ok')
+      notify(`“${sub.name}” removed`, 'ok')
       subscriptionsQuery.reload()
     } catch (err) {
       notify(err.message, 'err')
@@ -134,9 +136,9 @@ export default function WebhooksPage({ notify }) {
     try {
       const res = await api.post(`/api/v1/WebhookSubscription/${sub.id}/test`)
       if (res?.success) {
-        notify(`Test message delivered to ${sub.name}`, 'ok')
+        notify(`Test message delivered to “${sub.name}”`, 'ok')
       } else {
-        notify(`${sub.name} did not accept the test message (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'no answer'}`, 'err')
+        notify(`“${sub.name}” did not accept the test message (HTTP ${res?.statusCode || 0}): ${res?.responseBody || 'no answer'}`, 'err')
       }
       subscriptionsQuery.reload()
     } catch (err) {
@@ -164,7 +166,6 @@ export default function WebhooksPage({ notify }) {
       <div className="page-head">
         <div>
           <h1>Notifications</h1>
-          <p className="sub">Post pushes, deletes and retention runs to a Slack, Teams or Discord channel.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />
@@ -172,16 +173,18 @@ export default function WebhooksPage({ notify }) {
         </button>
       </div>
 
-      <FilterBar
-        fields={FILTER_FIELDS}
-        field={searchBy}
-        value={filterValue}
-        onChange={(field, value) => {
-          setSearchBy(field)
-          setFilterValue(value)
-        }}
-        onClear={() => setFilterValue('')}
-      />
+      {(loading || subscriptions.length > 0) && (
+        <FilterBar
+          fields={FILTER_FIELDS}
+          field={searchBy}
+          value={filterValue}
+          onChange={(field, value) => {
+            setSearchBy(field)
+            setFilterValue(value)
+          }}
+          onClear={() => setFilterValue('')}
+        />
+      )}
 
       <div className="card tight">
         <div className="table-wrap stackable">
@@ -206,9 +209,24 @@ export default function WebhooksPage({ notify }) {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty">
-                    {subscriptions.length
-                      ? 'No channel matches this search.'
-                      : 'No channels yet. Add one to hear about pushes and deletes where your team already talks.'}
+                    {subscriptions.length ? (
+                      <EmptyState
+                        title="No channel matches this search"
+                        action={<button type="button" onClick={() => setFilterValue('')}>Clear search</button>}
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No channels yet"
+                        action={
+                          <button type="button" className="primary" onClick={openCreateModal}>
+                            <Icon name="plus" size={15} />
+                            Add channel
+                          </button>
+                        }
+                      >
+                        Add one to hear about pushes and deletes where your team already talks.
+                      </EmptyState>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -249,7 +267,8 @@ export default function WebhooksPage({ notify }) {
                             title="Post a test message to this channel"
                             onClick={() => handleTest(sub)}
                           >
-                            {testingId === sub.id ? <span className="spin" /> : 'Send test'}
+                            {testingId === sub.id && <span className="spin" aria-hidden="true" />}
+                            Send test
                           </button>
                           <button className="ghost icon-btn sm" aria-label={`Edit ${sub.name}`} title="Edit" onClick={() => openEditModal(sub)}>
                             <Icon name="edit" size={14} />
@@ -275,30 +294,34 @@ export default function WebhooksPage({ notify }) {
           onSubmit={handleSave}
         >
           <div className="form-grid-2">
-            <label className="field">
-              Name
+            <Field label="Name">
               <input
                 type="text"
                 required
                 data-autofocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Team A deploys"
+                placeholder="e.g. Team A deploys"
               />
-            </label>
+            </Field>
 
-            <label className="field">
-              App
+            <Field label="App">
               <select value={provider} onChange={(e) => setProvider(e.target.value)}>
                 <option value="Slack">Slack</option>
                 <option value="Discord">Discord</option>
                 <option value="Teams">Microsoft Teams</option>
               </select>
-            </label>
+            </Field>
           </div>
 
-          <label className="field">
-            Incoming webhook URL
+          <Field
+            label="Incoming webhook URL"
+            hint={
+              editingSub
+                ? 'Leave it empty to keep the current URL.'
+                : `Create it in ${provider === 'Teams' ? 'Microsoft Teams' : provider} for the channel to post to. Only public HTTPS addresses are accepted.`
+            }
+          >
             <input
               type="url"
               spellCheck={false}
@@ -315,12 +338,7 @@ export default function WebhooksPage({ notify }) {
                       : 'https://prod-00.westus.logic.azure.com:443/workflows/...'
               }
             />
-            <span className="field-hint">
-              {editingSub
-                ? 'Leave it empty to keep the current URL.'
-                : `Create it in ${provider === 'Teams' ? 'Microsoft Teams' : provider} for the channel to post to. Only public HTTPS addresses are accepted.`}
-            </span>
-          </label>
+          </Field>
 
           <RepositoryPatternField
             value={repositoryPatterns}
@@ -328,8 +346,8 @@ export default function WebhooksPage({ notify }) {
             repositories={availableRepos}
           />
 
-          <div className="field">
-            Post about
+          <fieldset className="field">
+            <legend>Post about</legend>
             <div className="row check-group">
               <label className="row check-option">
                 <input
@@ -358,7 +376,7 @@ export default function WebhooksPage({ notify }) {
                 Retention runs
               </label>
             </div>
-          </div>
+          </fieldset>
 
           <label className="row check-toggle">
             <input
@@ -374,7 +392,8 @@ export default function WebhooksPage({ notify }) {
               Cancel
             </button>
             <button type="submit" className="primary" disabled={saving}>
-              {saving ? <span className="spin" /> : (editingSub ? 'Save changes' : 'Add channel')}
+              {saving && <span className="spin" aria-hidden="true" />}
+              {editingSub ? 'Save changes' : 'Add channel'}
             </button>
           </div>
         </Modal>

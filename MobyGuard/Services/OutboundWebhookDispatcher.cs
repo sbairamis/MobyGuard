@@ -46,6 +46,13 @@ public class OutboundWebhookDispatcher(
             }
 
             var (title, summary, eventLabel) = FormatEventMessage(eventKind, actor, repositoryName, referenceOrDetail);
+
+            // A push or delete names an image (team/app:v1.2). A retention run's detail is its summary, which the
+            // message already says, so its scope is the policy's repository patterns alone.
+            var scope = string.IsNullOrWhiteSpace(referenceOrDetail)
+                        || string.Equals(eventKind, "retention", StringComparison.OrdinalIgnoreCase)
+                ? repositoryName
+                : $"{repositoryName}:{referenceOrDetail}";
             var deliveredCount = 0;
 
             foreach (var sub in matching)
@@ -55,7 +62,7 @@ public class OutboundWebhookDispatcher(
                     title,
                     summary,
                     actor,
-                    string.IsNullOrWhiteSpace(referenceOrDetail) ? repositoryName : $"{repositoryName}:{referenceOrDetail}",
+                    scope,
                     eventLabel);
 
                 if (delivery.Success)

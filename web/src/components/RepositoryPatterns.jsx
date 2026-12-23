@@ -1,6 +1,13 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Icon from './Icon'
-import { describePattern, includedBy, isValidRepositoryPattern, parseRepositoryPatterns } from '../repositoryPatterns'
+import { useFieldError } from './fieldError'
+import {
+  describePattern,
+  includedBy,
+  isValidRepositoryPattern,
+  parseRepositoryPatterns,
+  repositoryPatternsProblem
+} from '../repositoryPatterns'
 
 /** Read-only list of patterns for table cells. */
 export function PatternList({ patterns }) {
@@ -29,7 +36,17 @@ export default function RepositoryPatternField({ value, onChange, repositories =
   const labelId = useId()
   const hintId = useId()
   const errorId = useId()
+  const emptyErrorId = useId()
   const invalid = value.filter((pattern) => !isValidRepositoryPattern(pattern))
+  // Saving with no repository fails the form's own check on the text box, so it shows here like any other field's
+  // error; the invalid ones already have their message below.
+  const problem = repositoryPatternsProblem(value)
+  // Not on blur: leaving the box adds what was typed, so an empty list there is about to be filled.
+  const [checkError, { onInvalid, onInput }] = useFieldError()
+  const empty = value.length === 0 && Boolean(checkError)
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(problem ?? '')
+  }, [problem])
   const redundant = value
     .filter(isValidRepositoryPattern)
     .map((pattern) => [pattern, includedBy(value, pattern)])
@@ -90,18 +107,26 @@ export default function RepositoryPatternField({ value, onChange, repositories =
           }}
           spellCheck={false}
           aria-label="Repository or pattern to add"
-          aria-describedby={invalid.length > 0 ? `${hintId} ${errorId}` : hintId}
-          placeholder="team-a/api, team-a/*, or *"
+          aria-describedby={[empty && emptyErrorId, invalid.length > 0 && errorId, hintId].filter(Boolean).join(' ')}
+          aria-invalid={empty || invalid.length > 0}
+          onInvalid={onInvalid}
+          onInput={onInput}
+          placeholder="e.g. team-a/api, team-a/* or *"
         />
         <button type="button" onClick={commit}>
           <Icon name="plus" size={14} /> Add
         </button>
       </div>
+      {empty && (
+        <span className="field-error" id={emptyErrorId}>
+          {problem}
+        </span>
+      )}
       <span className="field-hint" id={hintId}>
         {repositories.length > 0 ? (
           <>
-            Type to search the list below. Press Enter or type a comma to add what you typed: a name,{' '}
-            <code>namespace/*</code> for a whole namespace, or <code>*</code> for every repository.
+            Type to search the list below; Enter or a comma adds what you typed. <code>namespace/*</code> covers a
+            namespace, <code>*</code> every repository.
           </>
         ) : (
           <>
