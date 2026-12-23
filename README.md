@@ -16,7 +16,8 @@
 
 MobyGuard runs next to the official Docker registry (`registry:2` or `registry:3`) and adds what the registry leaves
 out: accounts, permissions per repository, retention policies and an audit log. It is a single container with an
-embedded SQLite database, for teams that have outgrown `htpasswd` but do not need a platform such as Harbor.
+embedded SQLite database, for teams that have outgrown `htpasswd` but do not need a platform such as Harbor. In use
+it takes 100–150 MiB of memory ([resource usage](docs/deployment.md#resource-usage)).
 
 <p align="center">
   <img src="docs/dashboard.gif" width="838" alt="MobyGuard dashboard: browsing a repository's tags and opening an image's platforms and layers, previewing retention policies, and managing notifications, access policies, users and the audit log" />
@@ -53,7 +54,7 @@ docker compose up -d
 in with the same account:
 
 ```bash
-docker compose logs mobyguard
+docker compose logs mobyguard | grep -A1 "Setup token"
 docker login localhost:5000
 ```
 
@@ -82,7 +83,7 @@ Settings are read from `.env`.
 ## Documentation
 
 - [Deployment](docs/deployment.md): reverse proxy and HTTPS, registry events, your own registry, signing key, container
-  settings
+  settings, resource usage
 - [Operations](docs/operations.md): password pepper, sign-in lockouts, resetting the administrator's password, reclaiming
   storage
 - [Security policy](SECURITY.md): supported versions and how to report a vulnerability

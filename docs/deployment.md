@@ -148,3 +148,23 @@ unhealthy after five failed checks in a row, about two and a half minutes.
 
 MobyGuard listens on port 8080 in the container; `ASPNETCORE_HTTP_PORTS` changes it. To run it without Docker Compose,
 start from [`appsettings.example.json`](../src/MobyGuard/appsettings.example.json).
+
+## Resource usage
+
+Measured with v3.0.0 and the `compose.yml` stack, under a small team's load: about 20 image pushes, 1,083 pulls, every
+dashboard page including a retention preview, and 200 `docker login` requests in a row.
+
+| | MobyGuard |
+|---|---|
+| Image | 74 MB download, 245 MB on disk |
+| Memory, idle | 60–70 MiB |
+| Memory, in use | 100–150 MiB |
+| Data | 4.5 MB database, plus the signing key |
+
+- .NET sizes its memory use by the number of CPUs. The lower figures are with one CPU, the higher ones with 16.
+- CPU use is close to zero when idle. Each `docker login` takes about 76 ms of one CPU, almost all of it the password
+  check, which is slow on purpose. One CPU handles about 13 sign-ins a second.
+- Retention runs over thousands of tags were not part of the test and use more memory while they run.
+
+For comparison, [Harbor](https://goharbor.io/docs/install-config/installation-prereqs/), which bundles its own
+registry, lists 2 CPUs and 4 GB of memory as its minimum.
