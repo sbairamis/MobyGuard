@@ -277,7 +277,6 @@ export default function RetentionPoliciesPage({ notify }) {
       <div className="page-head">
         <div>
           <h1>Retention policies</h1>
-          <p className="sub">Delete old images automatically. Images with a protected tag are always kept.</p>
         </div>
         <button className="primary" onClick={openCreateModal}>
           <Icon name="plus" size={15} />

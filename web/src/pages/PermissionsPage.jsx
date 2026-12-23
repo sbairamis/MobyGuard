@@ -172,11 +172,6 @@ export default function PermissionsPage({ user, notify }) {
       <div className="page-head">
         <div>
           <h1>{isAdmin ? 'Access policies' : 'My access'}</h1>
-          <p className="sub">
-            {isAdmin
-              ? 'Who can pull, push or delete which repositories. Admins can do everything without a policy.'
-              : 'The repositories you can pull, push or delete. Ask an admin if you need more.'}
-          </p>
         </div>
         {isAdmin && (
           <button className="primary" onClick={openAddModal}>

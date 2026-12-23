@@ -161,7 +161,6 @@ export default function RegistryPage({ user, notify }) {
       <div className="page-head">
         <div>
           <h1>Images</h1>
-          <p className="sub">Pick a repository and a tag to see its pull command, digest and layers.</p>
         </div>
         <button onClick={refreshRegistry} disabled={loadingRepos}>
           <Icon name="refresh" size={15} />
