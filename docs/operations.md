@@ -50,7 +50,7 @@ dashboard.
 ## Reclaiming storage
 
 Deleting an image, by hand or through a retention policy, removes only its manifest. The registry's garbage collector
-frees the disk space. Replace the first `registry` with the name of your registry container:
+frees the disk space. `registry` is the container's name in `compose.yml`; replace the first one if yours differs:
 
 ```bash
 # registry:3

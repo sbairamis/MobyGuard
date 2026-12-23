@@ -12,9 +12,14 @@ health check and the registry events use:
 ALLOWED_HOSTS=registry.example.com
 ```
 
-Then point the registry's `REGISTRY_AUTH_TOKEN_REALM` at the domain: `https://registry.example.com/api/v1/Token`.
+Then point Docker clients at the domain for their tokens:
+
+```bash
+REGISTRY_TOKEN_REALM=https://registry.example.com/api/v1/Token
+```
 
 This Nginx configuration serves both on one domain. Requests under `/v2/` go to the registry, all others to MobyGuard.
+It reaches them by their service names, so run Nginx in the same Compose project or on its network.
 
 ```nginx
 server {
@@ -65,20 +70,42 @@ The registry can report every push, pull and delete to MobyGuard. Pull counts, p
 and pulls depend on these events.
 
 1. Generate a secret with `openssl rand -hex 32` and set it as `REGISTRY_WEBHOOK_SECRET` in `.env`.
-2. Add the endpoint to the registry's `config.yml`, with the same secret:
+2. Add the endpoint to the `registry` service's `environment` in `compose.yml`. Compose fills in the secret from `.env`:
 
 ```yaml
-notifications:
-  endpoints:
-    - name: mobyguard
-      url: http://mobyguard:8080/api/v1/Registry/events
-      headers:
-        X-Registry-Webhook-Secret:
-          - <REGISTRY_WEBHOOK_SECRET>
-      timeout: 2s
-      threshold: 3
-      backoff: 1s
+      REGISTRY_NOTIFICATIONS_ENDPOINTS: |
+        - name: mobyguard
+          url: http://mobyguard:8080/api/v1/Registry/events
+          headers:
+            X-Registry-Webhook-Secret: ["${REGISTRY_WEBHOOK_SECRET}"]
+          timeout: 2s
+          threshold: 3
+          backoff: 1s
 ```
+
+3. Run `docker compose up -d`.
+
+## Your own registry
+
+To keep a registry you already run, delete the `registry` service and its `registry-data` volume from `compose.yml`,
+and put MobyGuard on a network it shares with the registry:
+
+```yaml
+services:
+  mobyguard:
+    networks:
+      - default
+      - registry-net
+
+networks:
+  registry-net:
+    external: true
+```
+
+Set `REGISTRY_URL` in `.env` to the registry's address on that network, and give the registry the settings of the
+`registry` service in `compose.yml`: token authentication against MobyGuard's certificate, with the issuer
+`mobyguard-token-issuer` and the service `registry`, and deletes enabled. Events go in the registry's `config.yml`
+under `notifications.endpoints`, with the fields shown above.
 
 ## Container settings
 
