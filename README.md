@@ -103,7 +103,7 @@ Settings are read from `.env`.
 | `API_VERSION` | `latest` | Image tag to run. |
 | `API_BIND_IP` | `127.0.0.1` | Host address on which the port is published. |
 | `API_PORT` | `8080` | Host port. |
-| `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain and keep the defaults. |
+| `ALLOWED_HOSTS` | `localhost;mobyguard` | Accepted host names, separated by semicolons. Add your domain; `localhost` and `mobyguard` are always accepted. |
 | `CERTS_DIR` | `./certs` | Directory with the signing key and certificate. |
 | `SQLITE_CONN_STRING` | `Data Source=/app/data/mobyguard.db` | SQLite connection string. |
 | `REGISTRY_URL` | `http://registry:5000` | Address at which MobyGuard reaches the registry. |
