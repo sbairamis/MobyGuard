@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, formatDate } from '../api'
+import EmptyState from '../components/EmptyState'
 import FilterBar from '../components/FilterBar'
 import Access from '../components/Access'
 import Icon from '../components/Icon'
@@ -184,7 +185,7 @@ export default function PermissionsPage({ user, notify }) {
         )}
       </div>
 
-      {isAdmin && (
+      {isAdmin && (loading || permissions.length > 0 || filtered) && (
         <FilterBar
           fields={FILTER_FIELDS}
           field={searchBy}
@@ -226,11 +227,36 @@ export default function PermissionsPage({ user, notify }) {
               ) : permissions.length === 0 ? (
                 <tr>
                   <td colSpan={isAdmin ? 5 : 3} className="empty">
-                    {!isAdmin
-                      ? 'You have no access to any repository yet. Ask an admin for a policy.'
-                      : filtered
-                        ? 'No policy matches this search.'
-                        : 'No policies yet. Without one, only admins can use the registry.'}
+                    {!isAdmin ? (
+                      <EmptyState title="No access yet">Ask an admin for an access policy.</EmptyState>
+                    ) : filtered ? (
+                      <EmptyState
+                        title="No policy matches this search"
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterValue('')
+                              setQuery({ ...NO_FILTER, searchBy })
+                            }}
+                          >
+                            Clear search
+                          </button>
+                        }
+                      />
+                    ) : (
+                      <EmptyState
+                        title="No access policies yet"
+                        action={
+                          <button type="button" className="primary" onClick={openAddModal}>
+                            <Icon name="plus" size={15} />
+                            New policy
+                          </button>
+                        }
+                      >
+                        Without one, only admins can use the registry.
+                      </EmptyState>
+                    )}
                   </td>
                 </tr>
               ) : (
