@@ -60,8 +60,8 @@ export default function AuthPage({ setupRequired, onAuthenticated, notify }) {
 
         {setupRequired && !tokenVerified && (
           <p className="sub">
-            Paste the one-time setup token from the MobyGuard container log, for example with{' '}
-            <code>docker logs mobyguard</code>.
+            Paste the one-time setup token from the MobyGuard log:{' '}
+            <code>docker compose logs mobyguard | grep -A1 "Setup token"</code>
           </p>
         )}
 
