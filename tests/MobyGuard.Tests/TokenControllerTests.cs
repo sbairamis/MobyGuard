@@ -19,7 +19,7 @@ using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Enumerators;
 using MobyGuard.Global;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class TokenControllerTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

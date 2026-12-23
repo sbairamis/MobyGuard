@@ -5,7 +5,7 @@ using MobyGuard.Classes;
 using MobyGuard.Database.Dtos.UserTypeDtos;
 using MobyGuard.Enumerators;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class UserTypeControllerTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

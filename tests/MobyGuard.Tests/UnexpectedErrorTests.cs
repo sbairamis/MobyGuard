@@ -3,7 +3,7 @@ using System.Text.Json;
 using MobyGuard.Classes;
 using MobyGuard.Enumerators;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class UnexpectedErrorTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

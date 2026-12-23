@@ -1,7 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 /// <summary>
 /// Makes database queries against one table fail on demand, to exercise the handling of unexpected errors.

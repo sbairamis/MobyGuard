@@ -19,7 +19,7 @@ using MobyGuard.Global;
 using MobyGuard.Helpers;
 using MobyGuard.Pagination;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class UserControllerTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

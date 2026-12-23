@@ -14,7 +14,7 @@ using MobyGuard.Enumerators;
 using MobyGuard.Pagination;
 using MobyGuard.Repos;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class RegistryControllerTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

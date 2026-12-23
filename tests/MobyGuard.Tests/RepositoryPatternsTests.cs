@@ -2,7 +2,7 @@ using MobyGuard.Auth;
 using MobyGuard.Database.Models;
 using MobyGuard.Helpers;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class RepositoryPatternsTests
 {

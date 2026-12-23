@@ -4,7 +4,7 @@ using MobyGuard.Database.Dtos.RegistryDtos;
 using MobyGuard.Database.Dtos.UserDtos;
 using MobyGuard.Enumerators;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class SecurityMiddlewareTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

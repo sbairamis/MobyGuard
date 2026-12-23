@@ -1,4 +1,4 @@
-namespace Tests;
+namespace MobyGuard.Tests;
 
 /// <summary>The system clock, until a test freezes it to control how much time passes.</summary>
 public sealed class TestClock : TimeProvider

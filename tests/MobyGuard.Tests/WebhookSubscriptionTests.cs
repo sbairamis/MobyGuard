@@ -12,7 +12,7 @@ using MobyGuard.Helpers;
 using MobyGuard.Pagination;
 using MobyGuard.Services;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class WebhookSubscriptionTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
 {

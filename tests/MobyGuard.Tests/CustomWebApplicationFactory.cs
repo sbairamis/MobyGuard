@@ -27,7 +27,7 @@ using MobyGuard.Seeders;
 using MobyGuard.Services;
 using Respawn;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class CustomWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {

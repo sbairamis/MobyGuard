@@ -116,4 +116,4 @@ The health check gives MobyGuard 60 seconds to start, including database migrati
 unhealthy after five failed checks in a row, about two and a half minutes.
 
 MobyGuard listens on port 8080 in the container; `ASPNETCORE_HTTP_PORTS` changes it. To run it without Docker Compose,
-start from [`appsettings.example.json`](../MobyGuard/appsettings.example.json).
+start from [`appsettings.example.json`](../src/MobyGuard/appsettings.example.json).

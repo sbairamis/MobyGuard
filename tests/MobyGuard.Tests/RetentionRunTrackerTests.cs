@@ -1,6 +1,6 @@
 using MobyGuard.Services;
 
-namespace Tests;
+namespace MobyGuard.Tests;
 
 public class RetentionRunTrackerTests
 {
