@@ -54,7 +54,7 @@ RUN adduser \
     --uid "${UID}" \
     appuser \
     && apk add --no-cache curl \
-    && mkdir -p /app/certs /app/data \
+    && mkdir -p /app/certs /app/keys /app/data \
     && chown -R appuser:appuser /app
 
 COPY --from=build --chown=appuser:appuser /app/out .

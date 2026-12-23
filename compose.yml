@@ -6,9 +6,11 @@ services:
     ports:
       - "${API_BIND_IP:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:
-      - ${CERTS_DIR:-./certs}:/app/certs:ro
+      - signing-key:/app/keys
+      - certs:/app/certs
       - sqlite-data:/app/data
     environment:
+      RegistryTokenOptions__PrivateKeyPath: /app/keys/registry-auth.key
       ConnectionStrings__DefaultConnection: ${SQLITE_CONN_STRING:-Data Source=/app/data/mobyguard.db}
       RegistryTokenOptions__RegistryUrl: ${REGISTRY_URL:-http://registry:5000}
       RegistryTokenOptions__WebhookSecret: ${REGISTRY_WEBHOOK_SECRET:-}
@@ -27,15 +29,19 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+      start_interval: 2s
 
   registry:
     image: registry:3
     restart: unless-stopped
     container_name: registry
+    depends_on:
+      mobyguard:
+        condition: service_healthy
     ports:
       - "${REGISTRY_BIND_IP:-127.0.0.1}:${REGISTRY_PORT:-5000}:5000"
     volumes:
-      - ${CERTS_DIR:-./certs}/registry-auth.crt:/certs/registry-auth.crt:ro
+      - certs:/certs:ro
       - registry-data:/var/lib/registry
     environment:
       REGISTRY_LOG_LEVEL: info
@@ -52,5 +58,7 @@ services:
       - no-new-privileges:true
 
 volumes:
+  signing-key:
+  certs:
   sqlite-data:
   registry-data:

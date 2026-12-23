@@ -176,6 +176,14 @@ var app = builder.Build();
 
 app.Services.GetRequiredService<IStartupValidator>().Validate();
 
+var registryTokenOptions = app.Services.GetRequiredService<IOptions<RegistryTokenOptions>>().Value;
+if (SigningKeyFiles.EnsureExist(registryTokenOptions, app.Services.GetRequiredService<TimeProvider>()))
+{
+    app.Logger.LogInformation(
+        "Created a token signing key at {KeyPath} and its certificate at {CertificatePath}. The registry must trust that certificate.",
+        registryTokenOptions.PrivateKeyPath, registryTokenOptions.CertificatePath);
+}
+
 app.Services.GetRequiredService<RegistryTokenSigner>();
 
 app.UseForwardedHeaders();
@@ -221,7 +229,6 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-var registryTokenOptions = app.Services.GetRequiredService<IOptions<RegistryTokenOptions>>().Value;
 if (string.IsNullOrWhiteSpace(registryTokenOptions.WebhookSecret))
 {
     app.Logger.LogWarning(

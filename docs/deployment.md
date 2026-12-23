@@ -104,8 +104,32 @@ networks:
 
 Set `REGISTRY_URL` in `.env` to the registry's address on that network, and give the registry the settings of the
 `registry` service in `compose.yml`: token authentication against MobyGuard's certificate, with the issuer
-`mobyguard-token-issuer` and the service `registry`, and deletes enabled. Events go in the registry's `config.yml`
+`mobyguard-token-issuer` and the service `registry`, and deletes enabled. Copy the certificate out once MobyGuard has
+started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .` Events go in the registry's `config.yml`
 under `notifications.endpoints`, with the fields shown above.
+
+## Signing key
+
+On first start MobyGuard creates a P-256 key and a self-signed certificate, valid for ten years. The key is kept in the
+`signing-key` volume, which only MobyGuard mounts; the registry reads the certificate from the `certs` volume. Back up
+both volumes: with a new key, every registry that trusts the old certificate refuses MobyGuard's tokens.
+
+To use a key of your own, put it in `keys/registry-auth.key` and its certificate in `certs/registry-auth.crt`, and
+mount the two folders in place of the volumes with a `compose.override.yml`. The key stays out of the registry's
+container:
+
+```yaml
+services:
+  mobyguard:
+    volumes:
+      - ./keys:/app/keys:ro
+      - ./certs:/app/certs:ro
+  registry:
+    volumes:
+      - ./certs:/certs:ro
+```
+
+The key must be P-256 and readable by user 10001. MobyGuard does not start when only one of the two files exists.
 
 ## Container settings
 
