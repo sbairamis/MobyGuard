@@ -30,6 +30,7 @@ const ERROR_MESSAGES = {
   _setupAlreadyCompleted: 'Setup is already done. Sign in instead.',
   _invalidSetupToken: 'This setup token is not valid. The current one is in the MobyGuard container log.',
   _registryRepositoryAccessDenied: 'Your access policies do not allow this in this repository.',
+  _tooManyPinnedRepositories: 'You can pin up to 100 repositories. Unpin one to pin another.',
   _registryManifestNotFound: 'This tag or image is no longer in the registry. Refresh to see what is there now.',
   _registryUpstreamError: 'MobyGuard could not reach the registry, or the registry refused its token. Check REGISTRY_URL in .env (RegistryTokenOptions:RegistryUrl without Docker Compose) and the REGISTRY_AUTH_TOKEN settings of the registry.',
   _retentionPolicyNotFound: 'This retention policy no longer exists. Refresh the list.',

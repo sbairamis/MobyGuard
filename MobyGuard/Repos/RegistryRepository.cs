@@ -160,8 +160,16 @@ public partial class RegistryRepository(
                 })
                 .ToDictionaryAsync(t => t.Repository, StringComparer.Ordinal);
 
+            var pinned = (await context.PinnedRepositories
+                    .AsNoTracking()
+                    .Where(p => p.UserId == callerId)
+                    .Select(p => p.Repository)
+                    .ToListAsync())
+                .ToHashSet(StringComparer.Ordinal);
+
             foreach (var repository in repositories)
             {
+                repository.IsPinned = pinned.Contains(repository.Name);
                 if (pullTotals.TryGetValue(repository.Name, out var totals))
                 {
                     repository.PullCount = totals.PullCount;

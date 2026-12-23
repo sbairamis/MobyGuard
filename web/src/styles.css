@@ -442,6 +442,15 @@ td code { overflow-wrap: anywhere; }
 }
 .list-item > .item-name { flex: 1 1 auto; }
 .list-item .pull-count, .list-item .item-actions { flex: none; }
+
+/* Pin: shown on the row's hover, focus or selection, always once pinned, and always where nothing can hover. */
+.list-item .pin-btn { flex: none; opacity: 0; margin: -4px -6px -4px 0; }
+.list-item:hover .pin-btn, .list-item.active .pin-btn, .list-item:focus-within .pin-btn, .pin-btn.pinned { opacity: 1; }
+.pin-btn.pinned { color: var(--accent-text); }
+.pin-btn.pinned svg { fill: currentColor; }
+@media (hover: none) {
+  .list-item .pin-btn, .list-item .item-actions { opacity: 1; }
+}
 .list-item .item-actions { display: flex; gap: 2px; opacity: 0; }
 .list-item:hover .item-actions, .list-item.active .item-actions, .list-item:focus-within .item-actions { opacity: 1; }
 .pull-count { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--dim); white-space: nowrap; }

@@ -26,6 +26,8 @@ export default function RegistryPage({ user, notify }) {
   const notifyError = (err) => notify(err.message, 'err')
 
   const [repoSearch, setRepoSearch] = useState('')
+  // Pins changed in this visit, shown at once while the server saves them.
+  const [pinChanges, setPinChanges] = useState({})
   // What the user picked. Until they pick, the first repository and its "latest" (or first) tag are shown.
   const [selection, setSelection] = useState({ repo: null, ref: null, platform: null })
   // Set by Refresh and after a delete: skip MobyGuard's short-lived cache of the catalog and of the tags.
@@ -38,7 +40,10 @@ export default function RegistryPage({ user, notify }) {
   // tag's manifest can arrive after the one clicked since, and must not show (or offer to delete the wrong
   // repository's tags) under the selected repository's name.
   const reposQuery = useApiQuery(`/api/v1/Registry/repositories${refreshCatalog ? '?refresh=true' : ''}`)
-  const repos = (reposQuery.data ?? reposQuery.previousData) || []
+  const isPinned = (repo) => pinChanges[repo.name] ?? repo.isPinned
+  // Pinned repositories first, each group in the server's order (by name).
+  const loadedRepos = (reposQuery.data ?? reposQuery.previousData) || []
+  const repos = [...loadedRepos.filter(isPinned), ...loadedRepos.filter((r) => !isPinned(r))]
   const loadingRepos = reposQuery.loading
   const repoError = reposQuery.error?.message || ''
 
@@ -91,6 +96,22 @@ export default function RegistryPage({ user, notify }) {
     setRefreshTagsOf(null)
     setSelection({ repo: repo.name, ref: null, platform: null })
     reveal('Tags')
+  }
+
+  async function togglePin(repo) {
+    const pin = !isPinned(repo)
+    // Pinning reorders the list; the repository shown so far stays shown, even when it was only the first one.
+    if (!selection.repo && selectedRepo) {
+      setSelection((current) => ({ ...current, repo: selectedRepo.name }))
+    }
+    setPinChanges((changes) => ({ ...changes, [repo.name]: pin }))
+    try {
+      const path = `/api/v1/Registry/repositories/pins?repositoryName=${encodeURIComponent(repo.name)}`
+      await (pin ? api.put(path) : api.del(path))
+    } catch (err) {
+      setPinChanges((changes) => ({ ...changes, [repo.name]: !pin }))
+      notify(err.message, 'err')
+    }
   }
 
   function selectTagOrDigest(reference, platform = null) {
@@ -259,7 +280,7 @@ export default function RegistryPage({ user, notify }) {
                   className={`list-item ${selectedRepo?.name === repo.name ? 'active' : ''}`}
                   onClick={() => selectRepository(repo)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault()
                       selectRepository(repo)
                     }
@@ -273,6 +294,18 @@ export default function RegistryPage({ user, notify }) {
                   >
                     <Icon name="download" size={12} /> {formatCount(repo.pullCount)}
                   </span>
+                  <button
+                    className={`ghost icon-btn sm pin-btn${isPinned(repo) ? ' pinned' : ''}`}
+                    aria-label={`Pin ${repo.name}`}
+                    aria-pressed={isPinned(repo)}
+                    title={isPinned(repo) ? `Unpin ${repo.name}` : `Pin ${repo.name} to the top`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      togglePin(repo)
+                    }}
+                  >
+                    <Icon name="pin" size={13} />
+                  </button>
                 </div>
               ))
             )}

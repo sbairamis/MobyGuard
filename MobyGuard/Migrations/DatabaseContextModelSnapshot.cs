@@ -133,6 +133,19 @@ namespace MobyGuard.Migrations
                     b.ToTable("KnownClients");
                 });
 
+            modelBuilder.Entity("MobyGuard.Database.Models.PinnedRepository", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Repository")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId", "Repository");
+
+                    b.ToTable("PinnedRepositories");
+                });
+
             modelBuilder.Entity("MobyGuard.Database.Models.RepositoryPermission", b =>
                 {
                     b.Property<uint>("Id")
@@ -371,6 +384,17 @@ namespace MobyGuard.Migrations
                 });
 
             modelBuilder.Entity("MobyGuard.Database.Models.KnownClient", b =>
+                {
+                    b.HasOne("MobyGuard.Database.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MobyGuard.Database.Models.PinnedRepository", b =>
                 {
                     b.HasOne("MobyGuard.Database.Models.User", "User")
                         .WithMany()

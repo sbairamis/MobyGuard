@@ -64,6 +64,8 @@ public class ResponseMessages
 
     public const string RegistryRepositoryAccessDenied = "_registryRepositoryAccessDenied";
 
+    public const string TooManyPinnedRepositories = "_tooManyPinnedRepositories";
+
     public const string RegistryManifestNotFound = "_registryManifestNotFound";
 
     public const string RegistryUpstreamError = "_registryUpstreamError";
