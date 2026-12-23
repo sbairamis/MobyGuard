@@ -3,18 +3,32 @@
 ## Reverse proxy and HTTPS
 
 Docker clients send the password with every token request, so in production serve MobyGuard and the registry over HTTPS
-through a reverse proxy. `compose.yml` publishes MobyGuard on `127.0.0.1` only, so that clients have to use the proxy.
+through a reverse proxy. `compose.yml` publishes both on `127.0.0.1` only, so that clients have to use the proxy.
 
-Set your domain as `ALLOWED_HOSTS` in `.env`. MobyGuard always accepts `localhost` and `mobyguard` as well, which the
-health check and the registry events use:
+`compose.yml` includes one: [Caddy](https://caddyserver.com), which gets and renews a certificate by itself. Point
+your domain's DNS at the server, open ports 80 and 443, and set in `.env`:
 
 ```bash
-ALLOWED_HOSTS=registry.example.com
+DOMAIN=registry.example.com
+REGISTRY_TOKEN_REALM=https://registry.example.com/api/v1/Token
 ```
 
-Then point the registry's `REGISTRY_AUTH_TOKEN_REALM` at the domain: `https://registry.example.com/api/v1/Token`.
+Then start everything with the `https` profile:
 
-This Nginx configuration serves both on one domain. Requests under `/v2/` go to the registry, all others to MobyGuard.
+```bash
+docker compose --profile https up -d
+docker login registry.example.com
+```
+
+Caddy sends requests under `/v2/` to the registry and all others to MobyGuard, and redirects plain HTTP to HTTPS.
+MobyGuard answers to `DOMAIN` unless `ALLOWED_HOSTS` says otherwise.
+
+### Another proxy
+
+To use a proxy you already run, leave out the profile, set `ALLOWED_HOSTS` to your domain alongside
+`REGISTRY_TOKEN_REALM`, and route the same way. This Nginx configuration does that: requests under `/v2/` go to the
+registry, all others to MobyGuard. It reaches them by their service names, so run Nginx in the same Compose project or
+on its network.
 
 ```nginx
 server {
@@ -61,11 +75,33 @@ address, and session cookies are not marked `Secure`. MobyGuard logs a warning.
 
 ## Registry events
 
-The registry can report every push, pull and delete to MobyGuard. Pull counts, push notifications and the audit of pushes
-and pulls depend on these events.
+The registry reports every push, pull and delete to MobyGuard. Pull counts, push notifications and the audit of pushes
+and pulls depend on these events. `compose.yml` sets them up, and `REGISTRY_WEBHOOK_SECRET` in `.env` proves to
+MobyGuard that they come from the registry: Compose does not start without it. To change the secret, set a new one and
+run `docker compose up -d`.
 
-1. Generate a secret with `openssl rand -hex 32` and set it as `REGISTRY_WEBHOOK_SECRET` in `.env`.
-2. Add the endpoint to the registry's `config.yml`, with the same secret:
+## Your own registry
+
+To keep a registry you already run, delete the `registry` service and its `registry-data` volume from `compose.yml`,
+and put MobyGuard on a network it shares with the registry:
+
+```yaml
+services:
+  mobyguard:
+    networks:
+      - default
+      - registry-net
+
+networks:
+  registry-net:
+    external: true
+```
+
+Set `REGISTRY_URL` in `.env` to the registry's address on that network, and give the registry the settings of the
+`registry` service in `compose.yml`: token authentication against MobyGuard's certificate, with the issuer
+`mobyguard-token-issuer` and the service `registry`, and deletes enabled. Copy the certificate out once MobyGuard has
+started: `docker compose cp mobyguard:/app/certs/registry-auth.crt .` Events go in the registry's `config.yml`, with
+the same secret:
 
 ```yaml
 notifications:
@@ -73,12 +109,34 @@ notifications:
     - name: mobyguard
       url: http://mobyguard:8080/api/v1/Registry/events
       headers:
-        X-Registry-Webhook-Secret:
-          - <REGISTRY_WEBHOOK_SECRET>
+        X-Registry-Webhook-Secret: ["<REGISTRY_WEBHOOK_SECRET>"]
       timeout: 2s
       threshold: 3
       backoff: 1s
 ```
+
+## Signing key
+
+On first start MobyGuard creates a P-256 key and a self-signed certificate, valid for ten years. The key is kept in the
+`signing-key` volume, which only MobyGuard mounts; the registry reads the certificate from the `certs` volume. Back up
+both volumes: with a new key, every registry that trusts the old certificate refuses MobyGuard's tokens.
+
+To use a key of your own, put it in `keys/registry-auth.key` and its certificate in `certs/registry-auth.crt`, and
+mount the two folders in place of the volumes with a `compose.override.yml`. The key stays out of the registry's
+container:
+
+```yaml
+services:
+  mobyguard:
+    volumes:
+      - ./keys:/app/keys:ro
+      - ./certs:/app/certs:ro
+  registry:
+    volumes:
+      - ./certs:/certs:ro
+```
+
+The key must be P-256 and readable by user 10001. MobyGuard does not start when only one of the two files exists.
 
 ## Container settings
 
@@ -89,4 +147,4 @@ The health check gives MobyGuard 60 seconds to start, including database migrati
 unhealthy after five failed checks in a row, about two and a half minutes.
 
 MobyGuard listens on port 8080 in the container; `ASPNETCORE_HTTP_PORTS` changes it. To run it without Docker Compose,
-start from [`appsettings.example.json`](../MobyGuard/appsettings.example.json).
+start from [`appsettings.example.json`](../src/MobyGuard/appsettings.example.json).

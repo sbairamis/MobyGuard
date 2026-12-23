@@ -56,15 +56,15 @@ jobs:
             ${{ runner.os }}-nuget-
 
       - name: Restore dependencies
-        run: dotnet restore MobyGuard.sln
+        run: dotnet restore MobyGuard.slnx
 
       - name: Build solution
         env:
           DOTNET_VERSION: ${{ steps.version.outputs.dotnet_version }}
-        run: dotnet build MobyGuard.sln --configuration Release --no-restore ${DOTNET_VERSION:+-p:Version="$DOTNET_VERSION"}
+        run: dotnet build MobyGuard.slnx --configuration Release --no-restore ${DOTNET_VERSION:+-p:Version="$DOTNET_VERSION"}
 
       - name: Run tests with code coverage
-        run: dotnet test --solution MobyGuard.sln --configuration Release --no-build --no-ansi --output Detailed --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --coverage-settings Tests/coverage.settings.xml
+        run: dotnet test --solution MobyGuard.slnx --configuration Release --no-build --no-ansi --output Detailed --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --coverage-settings tests/MobyGuard.Tests/coverage.settings.xml
 
       - name: Report code coverage
         run: python3 scripts/coverage-report.py --min-line-coverage 80
@@ -74,10 +74,10 @@ jobs:
         with:
           node-version: '26'
           cache: 'npm'
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: src/web/package-lock.json
 
       - name: Lint and build frontend
-        working-directory: web
+        working-directory: src/web
         run: |
           npm ci --no-audit --no-fund
           npm run lint
@@ -186,7 +186,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
-          file: ./MobyGuard/Dockerfile
+          file: ./src/MobyGuard/Dockerfile
           push: ${{ steps.meta.outputs.is_release == 'true' }}
           platforms: ${{ steps.meta.outputs.is_release == 'true' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           build-args: |

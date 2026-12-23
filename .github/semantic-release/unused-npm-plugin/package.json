@@ -1,0 +1,6 @@
+{
+  "name": "@semantic-release/npm",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stands in for the npm plugin, which the release does not use, so that npm and the packages bundled in it are not installed."
+}

@@ -50,10 +50,10 @@ def main() -> int:
     by_file: dict[str, list[int]] = {}
     for cls in root.findall(".//class"):
         filename = cls.attrib.get("filename", "")
-        if "/MobyGuard/" in filename:
-            rel_name = filename.split("/MobyGuard/", 1)[1]
-        elif "\\MobyGuard\\" in filename:
-            rel_name = filename.split("\\MobyGuard\\", 1)[1].replace("\\", "/")
+        if "/src/MobyGuard/" in filename:
+            rel_name = filename.split("/src/MobyGuard/", 1)[1]
+        elif "\\src\\MobyGuard\\" in filename:
+            rel_name = filename.split("\\src\\MobyGuard\\", 1)[1].replace("\\", "/")
         else:
             rel_name = os.path.basename(filename)
 

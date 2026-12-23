@@ -3,7 +3,11 @@
   "private": true,
   "description": "Fixes the versions of the tools that the release job runs.",
   "dependencies": {
+    "@semantic-release/npm": "file:./unused-npm-plugin",
     "conventional-changelog-conventionalcommits": "10.4.1",
     "semantic-release": "26.0.2"
+  },
+  "overrides": {
+    "@semantic-release/npm": "$@semantic-release/npm"
   }
 }
